@@ -13,3 +13,15 @@ The game picture in them comes from the tester's own copy of the game.
 | [controller-prompts.png](screenshots/controller-prompts.png) | Button prompts for PlayStation, Xbox and Nintendo controllers |
 | [controller-rebind.png](screenshots/controller-rebind.png) | Rebinding a controller button: waiting, then the new binding |
 | [save-screen-by-mouse.png](screenshots/save-screen-by-mouse.png) | The game's own Save screen opened with a mouse click |
+
+## Launcher
+
+The launcher draws everything itself with open-licence fonts; no game art is in it.
+The discs in these shots are test copies in a scratch folder.
+
+| Screenshot | What it shows |
+|---|---|
+| [launcher-main.png](screenshots/launcher-main.png) | Main screen: the verified disc it will play, and how many copies it found |
+| [launcher-discs.png](screenshots/launcher-discs.png) | Every copy found: cue/bin, chd, zip, a cooked .iso and another version of the game |
+| [launcher-iso-warning.png](screenshots/launcher-iso-warning.png) | Warning before playing a 2048-byte .iso, which has lost the movies and voices |
+| [launcher-unpacking.png](screenshots/launcher-unpacking.png) | Unpacking a zipped disc into the game's `disc` folder, once |

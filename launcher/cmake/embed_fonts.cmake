@@ -1,0 +1,10 @@
+# Writes OUT, a C++ header holding the launcher's two OFL fonts as byte arrays.
+function(_ct2_embed var path out_text)
+    file(READ "${path}" hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+    set(${out_text} "static const unsigned char ${var}[] = {${bytes}};\n" PARENT_SCOPE)
+endfunction()
+_ct2_embed(kCinzel "${CINZEL}" a)
+_ct2_embed(kGaramond "${GARAMOND}" b)
+file(WRITE "${OUT}.tmp" "// Generated from launcher/fonts (SIL Open Font License 1.1). Do not edit.\n#pragma once\n${a}${b}")
+file(RENAME "${OUT}.tmp" "${OUT}")

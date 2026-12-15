@@ -33,6 +33,35 @@ retail BIOS image.
 Windows and macOS follow PSXRecomp's
 [getting started guide](psxrecomp/docs/GETTING_STARTED.md).
 
+## Playing: the launcher
+
+Start `build/quick/ClockTower2`. It looks for your copy of the game and starts it.
+
+* **Where it looks:** the game's `disc` folder, the folder you last played from,
+  Downloads, Desktop, Documents, and `Games`, `ROMs`, `PSX` and `Emulation` in
+  your home folder. To look somewhere else, use **BROWSE** or drag the file onto
+  the window.
+* **What it opens:** `.cue`/`.bin`, `.chd`, `.zip` (with a cue/bin or chd inside)
+  and `.iso`/`.img`. A zip is unpacked once into the game's `disc` folder (you
+  need about 450 MB free). Your zip is left as it is.
+* **What it checks:** the disc's serial must be SLUS-00695. A cue/bin or chd
+  that matches the known good dump is marked **VERIFIED**. Other versions of the
+  game (Japanese, European) are listed but can't be played. Other games are
+  never listed. A 2048-byte `.iso` has lost the movies and voices: the launcher
+  warns you before playing it.
+* **Controls:** keyboard (arrows, Enter, Esc), mouse (left click selects,
+  right click goes back) or controller. The prompts at the bottom follow what you
+  last used. Alt+Enter or F11 switches fullscreen.
+* It remembers your disc and fullscreen choice in `launcher.ini` next to it.
+  It never reads or writes your game saves.
+
+From a terminal: `ClockTower2 --list` prints what it finds, `--search <folder>`
+adds a folder (`--no-default-search` skips the usual ones), and anything after
+`--` is passed to the game. To skip the launcher, start the game directly with
+`--disc <file>`.
+
+Screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md#launcher).
+
 ## Performance
 
 The game runs at 60 fps. The render thread is on by default. If your GPU can't
@@ -47,6 +76,8 @@ Measurements and details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
   the TCP debug server. Keep `<work-dir>` a scratch folder or a copy of your saves.
 * `tools/psxctl.py` sends one debug-server command (`ping`, `screenshot`, `read_ram`, ...).
 * `tools/ct2drive.py` drives the game: named button presses, waits, screenshots.
+* `CT2_LAUNCHER_TEST_PAD=ps` (or `xbox`) makes the launcher plug in a virtual
+  controller, to check its controller prompts on a machine without one.
 
 Reverse-engineering notes: [docs/OPTIONS_MENU_RE.md](docs/OPTIONS_MENU_RE.md),
 [docs/PAUSE_MENU_RE.md](docs/PAUSE_MENU_RE.md).
@@ -57,6 +88,9 @@ Screenshots of the PC Settings menu: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 Clock Tower is a trademark of its owners. This project is not affiliated with or
 endorsed by them or by Sony. It is free, non-commercial and for people who own the
 game. Our own code in this repository is MIT licensed (see `LICENSE`).
+The launcher's fonts, Cinzel and EB Garamond, are under the SIL Open Font
+License 1.1 (`launcher/fonts/OFL-*.txt`); `launcher/third_party/stb_truetype.h`
+is public domain or MIT, as you choose.
 PSXRecomp is licensed under the PolyForm Noncommercial License 1.0.0 with
 additional free-access permissions (see `psxrecomp/LICENSE` and
 `psxrecomp/PERMISSIONS.md`).
