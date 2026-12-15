@@ -25,6 +25,7 @@
 #include "psx_menu_host.h"
 #include "psx_sdl.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -63,6 +64,12 @@ float g_last_mx = -1e9f, g_last_my = -1e9f;
  * the mouse itself stayed still. */
 bool g_rebase = false;
 int g_click = 0, g_click_age = 0;
+
+/* The desktop cursor. A pause screen draws the game's own pointer, moved by
+ * the mouse; showing both looks like two cursors. The flag comes from the
+ * game thread; the cursor is changed on the event (main) thread. */
+std::atomic<bool> g_game_pointer{false};
+bool g_cursor_hidden = false;   /* we hid it (main thread only) */
 
 /* Rebind capture. */
 int g_cap_kind = -1, g_cap_bind = -1;
@@ -192,7 +199,23 @@ void update_pointer(SDL_WindowID id, float mx, float my) {
 }
 
 /* Returns 1 when the event is consumed. */
+void sync_cursor() {
+    const bool want_hidden = g_game_pointer.load(std::memory_order_relaxed);
+    if (want_hidden && !g_cursor_hidden) {
+        /* Already hidden (Borderless and Fullscreen hide it): leave it. */
+        if (SDL_CursorVisible()) {
+            SDL_HideCursor();
+            g_cursor_hidden = true;
+        }
+    } else if (!want_hidden && g_cursor_hidden) {
+        g_cursor_hidden = false;
+        /* Only a window shows the desktop cursor. */
+        if (pcs_setting_get(PCS_S_SCREEN_MODE) == 0) SDL_ShowCursor();
+    }
+}
+
 int handle_event(const SDL_Event* ev) {
+    sync_cursor();
     switch (ev->type) {
     case SDL_EVENT_KEY_DOWN: {
         const SDL_Scancode sc = ev->key.scancode;
@@ -422,6 +445,7 @@ const char* pcs_input_debug(void) {
     return buf;
 }
 int pcs_input_pad_style(void) { return g_pad_style; }
+void pcs_input_set_game_pointer(int on) { g_game_pointer.store(on != 0, std::memory_order_relaxed); }
 void pcs_input_force_pad_style(int style) {
     g_pad_style_forced = style;
     if (style >= 0) g_pad_style = style;

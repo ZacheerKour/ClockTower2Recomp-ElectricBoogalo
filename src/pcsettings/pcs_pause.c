@@ -89,6 +89,7 @@
 #define BAR_CELLS    8
 
 #define SCREEN_GAP   20
+#define POINTER_GAP  4u     /* vblanks without a pause screen: pointer gone */
 
 static uint32_t rd32(uint32_t a) { return psx_mod_read_word(a); }
 static int16_t rds16(uint32_t a) { return (int16_t)psx_mod_read_half(a); }
@@ -110,6 +111,7 @@ static int pause_resident(void) {
 
 /* ---- state ------------------------------------------------------------------ */
 static uint32_t s_frame, s_last_frame;
+static uint32_t s_dispatch_frame = 0xffff0000u;   /* last frame a pause screen ran */
 static int s_in_original;
 static int s_in_dispatch;
 static int s_active;
@@ -540,7 +542,9 @@ static void pages_frame(struct CPUState *cpu, uint32_t ra) {
  * and Circle (right) for that frame. The dispatcher only runs while paused. */
 static int dispatch_hook(struct CPUState *cpu, uint32_t address) {
     (void)address;
-    if (s_in_dispatch || !pause_resident() || g_pcs.open || rd16(G_PS_MOUSE)) return 0;
+    if (s_in_dispatch || !pause_resident()) return 0;
+    s_dispatch_frame = s_frame;
+    if (g_pcs.open || rd16(G_PS_MOUSE)) return 0;
     const uint32_t ra = cpu->gpr[31];
     const uint16_t pressed = rd16(G_PAD_PRESSED);
     uint16_t inject = 0;
@@ -591,6 +595,11 @@ static int frame_hook(struct CPUState *cpu, uint32_t address) {
 /* ---- plugin glue -------------------------------------------------------------- */
 void pcs_pause_vblank(void) {
     ++s_frame;
+    /* A pause screen draws the game's own pointer, which follows the mouse:
+     * hide the desktop cursor over it (not with a PlayStation mouse, whose
+     * pointer the runtime captures). */
+    const int pause_running = s_active && s_frame - s_dispatch_frame <= POINTER_GAP;
+    pcs_input_set_game_pointer(pause_running && pause_resident() && !rd16(G_PS_MOUSE));
     /* The Pause Menu stopped running while the pages were open (the game
      * left the menu some other way): drop the pages. The game's own close
      * destroys the window in our slot. */

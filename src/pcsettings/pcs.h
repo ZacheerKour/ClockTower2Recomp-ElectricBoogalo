@@ -146,6 +146,7 @@ int  pcs_input_last_device(void);
 int  pcs_input_pad_style(void);
 /* Test bench: treat every controller as this style (-1: detect again). */
 void pcs_input_force_pad_style(int style);
+void pcs_input_set_game_pointer(int on);   /* game thread: the game draws a mouse pointer */
 const char *pcs_input_debug(void);            /* test bench JSON fragment */
 /* Pointer in game-screen pixels of the current display; 0 when the pointer
  * is outside the picture or has not moved. */
