@@ -177,9 +177,10 @@ static void enter_page(int page, int cursor) {
     keep_visible();
 }
 
-void pcs_ui_open(int visible_rows) {
+void pcs_ui_open(int visible_rows, int style) {
     memset(&g_pcs, 0, sizeof g_pcs);
     g_pcs.open = 1;
+    g_pcs.style = style;
     g_pcs.visible = visible_rows;
     g_pcs.capture_bind = -1;
     for (int i = 0; i < PCS_PAGE_COUNT; ++i) g_pcs.stack_cursor[i] = -1;
@@ -260,7 +261,7 @@ static void change_value(const PcsRow *row, int dir, int wrap) {
     if (rc == PCS_SET_REFUSED) { refused(row); return; }
     g_pcs.sound = PCS_SND_TOGGLE;
     if (rc == PCS_SET_RESTART)
-        notice("RESTART TO APPLY", "Takes effect when the game restarts.", 150);
+        notice("RESTART TO APPLY", "Applies after a restart.", 150);
 }
 
 static int action_needs_confirm(int action) {
@@ -403,7 +404,7 @@ void pcs_ui_set_slider(int row_index, int fill_milli) {
     if (rc == PCS_SET_REFUSED) { refused(row); return; }
     g_pcs.sound = PCS_SND_TOGGLE;
     if (rc == PCS_SET_RESTART)
-        notice("RESTART TO APPLY", "Takes effect when the game restarts.", 150);
+        notice("RESTART TO APPLY", "Applies after a restart.", 150);
 }
 
 void pcs_ui_tick(void) {
@@ -446,19 +447,17 @@ int pcs_row_slider_fill(const PcsRow *row) {
     return (pcs_setting_get(row->id) - info.minimum) * 1000 / (info.maximum - info.minimum);
 }
 
-void pcs_prompt(int caps, char *out, int cap) {
-    const int dev = pcs_input_last_device();
-    const int style = pcs_input_pad_style();
-    if (g_pcs.capture_bind >= 0) {
-        const int pad = g_pcs.capture_bind >= PCS_BIND_PAD_FIRST;
+void pcs_prompt_for(int dev, int style, int capture, int caps, char *out, int cap) {
+    if (capture >= 0) {
+        const int pad = capture >= PCS_BIND_PAD_FIRST;
         snprintf(out, (size_t)cap, "%s", caps
                  ? (pad ? "PRESS A BUTTON  ESC CANCEL" : "PRESS A KEY  ESC CANCEL")
-                 : (pad ? "Press a button  (Esc: cancel)" : "Press a key  (Esc: cancel)"));
+                 : (pad ? "Press a button  Esc: Cancel" : "Press a key  Esc: Cancel"));
         return;
     }
     const char *c;
     if (dev == PCS_DEV_MOUSE)
-        c = caps ? "CLICK SELECT  RIGHT CLICK BACK" : "Left Click Select  Right Click Back";
+        c = caps ? "CLICK SELECT  RIGHT CLICK BACK" : "L-Click Select  R-Click Back";
     else if (dev == PCS_DEV_GAMEPAD && style == PCS_PAD_XBOX)
         c = caps ? "A SELECT  B BACK" : "A Select  B Back";
     else if (dev == PCS_DEV_GAMEPAD && style == PCS_PAD_NINTENDO)
@@ -468,4 +467,83 @@ void pcs_prompt(int caps, char *out, int cap) {
     else
         c = caps ? "ENTER SELECT  ESC BACK" : "Enter Select  Esc Back";
     snprintf(out, (size_t)cap, "%s", c);
+}
+
+void pcs_prompt(int caps, char *out, int cap) {
+    pcs_prompt_for(pcs_input_last_device(), pcs_input_pad_style(), g_pcs.capture_bind, caps, out, cap);
+}
+
+/* Every fixed string the pages can draw (titles, rows, notices). */
+static const char *const kNoticesCaps[] = {
+    "NOT AVAILABLE NOW", "RESTART TO APPLY", "PRESS AGAIN", "DEFAULTS RESTORED",
+    PCS_RESTART_LINE_CAPS,
+};
+static const char *const kNoticesText[] = {
+    "Not available right now.", "Applies after a restart.",
+    "Press again to confirm.", "Default settings restored.", PCS_RESTART_LINE_TEXT,
+};
+
+/* max_cells > 0 (pause style): the string must also fit in that many cells. */
+static int check_fit(int caps, const char *s, int max_cells, char *out, int cap, int *bad) {
+    if ((caps ? pcs_big_font_supports(s) : pcs_pause_font_supports(s)) &&
+        (caps || max_cells <= 0 || pcs_pause_text_cells(s) <= max_cells)) return 1;
+    ++*bad;
+    const size_t n = strlen(out);
+    if ((int)n < cap - 1) snprintf(out + n, (size_t)(cap - (int)n), "%s\"%s\"", n ? "," : "", s);
+    return 0;
+}
+
+static int check(int caps, const char *s, char *out, int cap, int *bad) {
+    return check_fit(caps, s, 0, out, cap, bad);
+}
+
+/* Pause style: label, '/', the longest value and the restart mark. */
+static void row_with_value(const PcsRow *row, char *buf, int cap) {
+    int vmax = 0;
+    const char *longest = "";
+    PcsValueInfo info;
+    if (row->kind == PCS_ROW_BIND) {
+        vmax = PCS_PAUSE_BIND_CELLS;   /* names are checked by the settings */
+    } else if (pcs_setting_info(row->id, &info)) {
+        if (info.kind == PCS_V_SLIDER) vmax = 8 + 1 + 3;   /* bar, space, number */
+        for (int v = 0; info.kind != PCS_V_SLIDER && info.text && v < info.count; ++v)
+            if (pcs_pause_text_cells(info.text[v]) > vmax) {
+                vmax = pcs_pause_text_cells(info.text[v]);
+                longest = info.text[v];
+            }
+    }
+    snprintf(buf, (size_t)cap, "%s/%*s%s*", row->text, vmax - (int)strlen(longest), "", longest);
+}
+
+int pcs_ui_validate(int caps, char *out, int cap) {
+    int bad = 0;
+    char buf[96];
+    for (int p = 0; p < PCS_PAGE_COUNT; ++p) {
+        const PcsPageDef *page = pcs_page(p);
+        check_fit(caps, caps ? page->caps : page->text, PCS_PAUSE_ROW_CELLS - 1, out, cap, &bad);
+        for (int i = 0; i < page->count; ++i) {
+            const PcsRow *row = &page->rows[i];
+            const char *label = caps ? row->caps : row->text;
+            if (row->kind == PCS_ROW_HEADER)
+                snprintf(buf, sizeof buf, caps ? "- %s -" : "%s", label);
+            else if (row->kind == PCS_ROW_VALUE || row->kind == PCS_ROW_BIND) {
+                if (caps) snprintf(buf, sizeof buf, "%s/", label);
+                else row_with_value(row, buf, sizeof buf);
+            } else
+                snprintf(buf, sizeof buf, "%s", label);
+            check_fit(caps, buf, PCS_PAUSE_ROW_CELLS, out, cap, &bad);
+        }
+    }
+    const char *const *notices = caps ? kNoticesCaps : kNoticesText;
+    for (size_t i = 0; i < sizeof kNoticesCaps / sizeof kNoticesCaps[0]; ++i)
+        check_fit(caps, notices[i], PCS_PAUSE_ROW_CELLS - 1, out, cap, &bad);
+    check(caps, caps ? "?" : "...", out, cap, &bad);   /* binding being captured */
+    for (int dev = 0; dev < 3; ++dev)
+        for (int style = 0; style < 3; ++style)
+            for (int c = 0; c < 3; ++c) {
+                static const int kCapture[3] = {-1, PCS_BIND_KEY_FIRST, PCS_BIND_PAD_FIRST};
+                pcs_prompt_for(dev, style, kCapture[c], caps, buf, sizeof buf);
+                check_fit(caps, buf, PCS_PAUSE_ROW_CELLS - 1, out, cap, &bad);
+            }
+    return bad;
 }

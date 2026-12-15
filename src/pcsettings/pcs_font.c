@@ -60,3 +60,35 @@ int pcs_big_font_supports(const char *s) {
         if (!pcs_big_font_has(*s)) return 0;
     return 1;
 }
+
+/* ---- Pause Menu font ----------------------------------------------------------
+ * The in-game module's text windows (0x8007935c) map each byte through a
+ * 256-entry table to an 8x8 cell of a 4bpp page at VRAM (256,480): every
+ * byte 0x20..0x7e has its own non-blank glyph. Shift-JIS 0x81 xx pairs for
+ * the circle, cross, square, triangle and four arrows become two-cell
+ * pictures. 0x09, 0x0a, 0x1c..0x1f and 0xe0..0xff are layout and colour
+ * codes; any other byte draws the table's fallback dot. */
+static int sjis_symbol(unsigned char lo) {
+    switch (lo) {
+    case 0x7e: case 0x9b: case 0xa0: case 0xa2:
+    case 0xa8: case 0xa9: case 0xaa: case 0xab: return 1;
+    default: return 0;
+    }
+}
+
+int pcs_pause_font_supports(const char *s) {
+    if (!s) return 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
+        if (*p >= 0x20 && *p <= 0x7e) continue;
+        if (*p == 0x81 && sjis_symbol(p[1])) { ++p; continue; }
+        return 0;
+    }
+    return 1;
+}
+
+int pcs_pause_text_cells(const char *s) {
+    int n = 0;
+    for (const unsigned char *p = (const unsigned char *)s; p && *p; ++p, ++n)
+        if (*p == 0x81 && p[1]) ++p, ++n;   /* two bytes, two cells */
+    return n;
+}

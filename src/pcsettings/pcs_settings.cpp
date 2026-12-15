@@ -406,7 +406,12 @@ void key_name(int sc, int caps, char* out, int cap) {
             if (k.sc == sc) { std::snprintf(out, size_t(cap), "%s", k.caps); return; }
     const char* name = SDL_GetScancodeName(SDL_Scancode(sc));
     if (!name || !*name) { std::snprintf(out, size_t(cap), caps ? "KEY %d" : "Key %d", sc); return; }
-    if (!caps) { std::snprintf(out, size_t(cap), "%s", name); return; }
+    if (!caps) {
+        /* The Pause Menu font is ASCII only (plus button symbols). */
+        if (pcs_pause_font_supports(name)) std::snprintf(out, size_t(cap), "%s", name);
+        else std::snprintf(out, size_t(cap), "Key %d", sc);
+        return;
+    }
     std::string up;
     for (const char* p = name; *p; ++p) up += char(std::toupper((unsigned char)*p));
     if (up.rfind("KEYPAD ", 0) == 0) up = "PAD " + up.substr(7);
@@ -414,10 +419,10 @@ void key_name(int sc, int caps, char* out, int cap) {
     std::snprintf(out, size_t(cap), "%s", up.c_str());
 }
 
-void pad_name(const std::string& token_list, int caps, char* out, int cap) {
+void pad_name(const std::string& token_list, int caps, char* out, int cap,
+              int style = pcs_input_pad_style()) {
     std::string token = trim(token_list.substr(0, token_list.find(',')));
     const bool more = token_list.find(',') != std::string::npos;
-    const int style = pcs_input_pad_style();
     struct Name { const char* token; const char* ps; const char* xbox; const char* nin; };
     static const Name kNames[] = {
         {"a", "CROSS", "A", "B"}, {"b", "CIRCLE", "B", "A"}, {"x", "SQUARE", "X", "Y"},
@@ -449,12 +454,17 @@ void pad_name(const std::string& token_list, int caps, char* out, int cap) {
     }
     if (more) label += " +";
     if (!caps) {
-        /* Mixed case for the Pause Menu font: "L STICK UP" -> "L Stick Up". */
-        bool start = true;
-        for (char& c : label) {
-            if (c == ' ') { start = true; continue; }
-            if (!start && std::isalpha((unsigned char)c) && label.size() > 2) c = char(std::tolower((unsigned char)c));
-            start = false;
+        /* Mixed case for the Pause Menu font: "L STICK UP" -> "L Stick Up";
+         * short button names stay as printed on the pads (L1, LB, ZR, PS). */
+        size_t w = 0;
+        while (w < label.size()) {
+            size_t e = label.find(' ', w);
+            if (e == std::string::npos) e = label.size();
+            const std::string word = label.substr(w, e - w);
+            if (word.size() > 2 || word == "UP")
+                for (size_t i = w + 1; i < e; ++i)
+                    label[i] = char(std::tolower((unsigned char)label[i]));
+            w = e + 1;
         }
     } else if (more) {
         label.resize(label.size() - 2);   /* the big font has no '+' */
@@ -466,6 +476,53 @@ void pad_name(const std::string& token_list, int caps, char* out, int cap) {
 
 /* ======================================================================== */
 extern "C" {
+
+int pcs_settings_validate(int caps, char* out, int cap) {
+    int bad = 0;
+    /* Pause style: binding names get PCS_PAUSE_BIND_CELLS cells, reasons
+     * the bottom line. */
+    int max_cells = 0;
+    auto check = [&](const std::string& text) {
+        if (caps ? pcs_big_font_supports(text.c_str())
+                 : pcs_pause_font_supports(text.c_str()) &&
+                       (max_cells <= 0 || pcs_pause_text_cells(text.c_str()) <= max_cells)) return;
+        ++bad;
+        const size_t n = std::strlen(out);
+        if (int(n) < cap - 1)
+            std::snprintf(out + n, size_t(cap - int(n)), "%s\"%s\"", n ? "," : "", text.c_str());
+    };
+    char buf[96];
+    for (int id = 0; id < PCS_S_COUNT; ++id) {
+        const Spec& sp = kSpecs[id];
+        const char* const* labels = caps ? sp.caps : sp.text;
+        for (int v = 0; labels && v < sp.count; ++v) check(labels[v]);
+        if (sp.kind == PCS_V_SLIDER)
+            for (int v = sp.minimum; v <= sp.maximum; v += sp.step) check(std::to_string(v));
+        max_cells = PCS_PAUSE_ROW_CELLS - 1;
+        if (const char* why = pcs_setting_disabled_reason(id, caps)) check(why);
+        max_cells = 0;
+    }
+    max_cells = PCS_PAUSE_BIND_CELLS;
+    for (int sc = 0; sc < SDL_SCANCODE_COUNT; ++sc) {
+        key_name(sc, caps, buf, sizeof buf);
+        check(buf);
+    }
+    for (int m = 1; m <= 5; ++m) {
+        key_name(PSXKB_MOUSE_SC(m), caps, buf, sizeof buf);
+        check(buf);
+    }
+    static const char* const kTokens[] = {
+        "a", "b", "x", "y", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger",
+        "leftstick", "rightstick", "start", "back", "guide", "dpup", "dpdown", "dpleft",
+        "dpright", "leftx-", "leftx+", "lefty-", "lefty+", "rightx-", "rightx+", "righty-",
+        "righty+", "lefttrigger+", "righttrigger+", "misc1", "paddle1", "touchpad", "a, b"};
+    for (int style = 0; style < 3; ++style)
+        for (const char* t : kTokens) {
+            pad_name(t, caps, buf, sizeof buf, style);
+            check(buf);
+        }
+    return bad;
+}
 
 void pcs_settings_init(void) {
     if (g_inited) return;
@@ -525,9 +582,9 @@ const char* pcs_setting_disabled_reason(int id, int caps) {
     switch (id) {
     case PCS_S_WINDOW_SIZE: return caps ? "WINDOW MODE ONLY" : "Only in Window mode.";
     case PCS_S_SCANLINE_STRENGTH: return caps ? "TURN ON SCANLINES" : "Turn on Scanlines first.";
-    case PCS_S_PERSPECTIVE: return caps ? "TURN ON PGXP" : "Turn on the Wobble Fix first.";
+    case PCS_S_PERSPECTIVE: return caps ? "TURN ON PGXP" : "Turn on Wobble Fix first.";
     case PCS_S_ANISOTROPY: return caps ? "TURN ON MIPMAPS" : "Turn on Mipmaps first.";
-    case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "Only with the OpenGL renderer.";
+    case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
     case PCS_S_PRESENT_THREAD: return caps ? "NEEDS RENDER THREAD" : "Turn on Render Thread first.";
     case PCS_S_SUPERSAMPLE: return caps ? "NEEDS AUTO SCALE" : "Needs Automatic Scale.";
     }

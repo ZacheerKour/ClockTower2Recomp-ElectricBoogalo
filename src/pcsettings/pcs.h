@@ -14,6 +14,7 @@
  *   pcs_ui.c          the menu model: pages, rows, cursor, scrolling, actions
  *   pcs_font.c        glyph tables of the game's fonts, label validation
  *   pcs_title.c       title Options hooks and the title-style renderer
+ *   pcs_pause.c       in-game Pause Menu hooks and the pause-style renderer
  *   pcs_plugin.c      plugin registration and activation
  *
  * Everything runs on the emulation (main) thread: guest hooks, the VBlank
@@ -142,10 +143,14 @@ void pcs_input_tick(void);                    /* once per frame */
 void pcs_input_flush(void);
 int  pcs_input_last_device(void);
 int  pcs_input_pad_style(void);
+/* Test bench: treat every controller as this style (-1: detect again). */
+void pcs_input_force_pad_style(int style);
 const char *pcs_input_debug(void);            /* test bench JSON fragment */
 /* Pointer in game-screen pixels of the current display; 0 when the pointer
  * is outside the picture or has not moved. */
 int  pcs_input_pointer(int *x, int *y);
+/* Size of the game's current display in pixels (the pointer's space). */
+void pcs_input_display(int *w, int *h);
 /* Moved since the last call (hover should follow the pointer only then). */
 int  pcs_input_pointer_moved(void);
 /* Mouse clicks on the game's own screens while PC Settings is closed (the
@@ -193,8 +198,11 @@ const PcsPageDef *pcs_page(int page);
 enum PcsSound { PCS_SND_NONE, PCS_SND_MOVE, PCS_SND_CONFIRM, PCS_SND_BACK,
                 PCS_SND_TOGGLE, PCS_SND_ERROR };
 
+enum PcsStyle { PCS_STYLE_TITLE, PCS_STYLE_PAUSE };
+
 typedef struct PcsUi {
     int open;
+    int style;             /* PcsStyle: which screen opened the pages */
     int page;
     int cursor;            /* row index in the page */
     int scroll;            /* first visible row */
@@ -209,7 +217,7 @@ typedef struct PcsUi {
 } PcsUi;
 
 extern PcsUi g_pcs;
-void pcs_ui_open(int visible_rows);
+void pcs_ui_open(int visible_rows, int style);
 void pcs_ui_close(void);
 /* Feed one host action. row_at_pointer: row under the pointer for clicks
  * (-1 none). */
@@ -227,6 +235,18 @@ int  pcs_row_slider_fill(const PcsRow *row);
 int  pcs_row_enabled(const PcsRow *row);
 /* Prompt line for the current device: e.g. "ENTER SELECT  ESC BACK". */
 void pcs_prompt(int caps, char *out, int cap);
+void pcs_prompt_for(int device, int pad_style, int capture_bind, int caps, char *out, int cap);
+#define PCS_RESTART_LINE_CAPS "RESTART NEEDED FOR MARKED ROWS"
+#define PCS_RESTART_LINE_TEXT "* = applies after a restart"
+/* Pause style: cells a row's text may use (the window is 30 cells wide and
+ * the row's closing tab takes one), and cells left for a binding's name. */
+#define PCS_PAUSE_ROW_CELLS 29
+#define PCS_PAUSE_BIND_CELLS 19
+/* Font coverage checks: append each string the font of a style cannot draw
+ * to out (JSON strings, comma separated); return how many failed. caps = 1:
+ * the title style's big capital font, 0: the Pause Menu's mixed-case font. */
+int  pcs_ui_validate(int caps, char *out, int cap);
+int  pcs_settings_validate(int caps, char *out, int cap);
 
 /* ------------------------------------------------------------------------
  * Fonts (pcs_font.c)
@@ -241,6 +261,13 @@ int  pcs_big_font_supports(const char *s);
 typedef struct PcsGlyphPart { uint8_t u, v, w, h; int8_t dx, dy; uint8_t digits; } PcsGlyphPart;
 int  pcs_big_glyph(char c, PcsGlyphPart parts[4]);
 #define PCS_BIG_ADVANCE 22
+
+/* Pause Menu font (8x8 cells): every printable ASCII character, plus the
+ * Shift-JIS button and arrow symbols the game itself prints (two cells
+ * each). Bytes the game reads as layout codes are not text. */
+int  pcs_pause_font_supports(const char *s);
+/* Cells a string occupies in the Pause Menu font (SJIS symbols take two). */
+int  pcs_pause_text_cells(const char *s);
 
 #ifdef __cplusplus
 }

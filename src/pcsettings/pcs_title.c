@@ -134,7 +134,7 @@ void pcs_title_vblank(void) {
     ++s_frame;
     /* The Options screen went away (a reset, a load, the in-game module)
      * while the pages were open: close them, which also ends the capture. */
-    if (g_pcs.open && s_frame - s_last_seen > SCREEN_GAP) {
+    if (g_pcs.open && g_pcs.style == PCS_STYLE_TITLE && s_frame - s_last_seen > SCREEN_GAP) {
         pcs_ui_close();
         psx_mod_counter_add("ct2.pcs.close_lost_screen", 1);
     }
@@ -146,7 +146,7 @@ static void screen_seen(void) {
         s_pc_row = 0;
         s_pc_level = LEVEL_OFF;
         s_vprev = (int)rd32(G_CURSOR);
-        if (g_pcs.open) pcs_ui_close();
+        if (g_pcs.open && g_pcs.style == PCS_STYLE_TITLE) pcs_ui_close();
     }
     s_last_seen = s_frame;
 }
@@ -403,7 +403,7 @@ static int options_row_at(int px, int py) {
 }
 
 static void open_pages(struct CPUState *cpu, uint32_t ra) {
-    pcs_ui_open(PAGE_ROWS);
+    pcs_ui_open(PAGE_ROWS, PCS_STYLE_TITLE);
     s_levels_page = -1;
     play(cpu, ra, SFX_CONFIRM);
     psx_mod_counter_add("ct2.pcs.open", 1);
@@ -489,7 +489,7 @@ static int value_chars(const PcsRow *row) {
     if (row->kind == PCS_ROW_BIND) return 12;
     PcsValueInfo info;
     if (!pcs_setting_info(row->id, &info)) return 3;
-    if (info.kind == PCS_V_SLIDER) return 5;
+    if (info.kind == PCS_V_SLIDER) return 9;   /* "100" + the bar */
     int n = 0;
     for (int i = 0; i < info.count; ++i) {
         const int l = info.caps ? (int)strlen(info.caps[i]) : 0;
@@ -533,12 +533,13 @@ static int page_row_at(int px, int py) {
     return -1;
 }
 
-/* Slider bar geometry for a row (value column). */
+/* Slider geometry: the number (big font, three digits wide) then the bar. */
 static void slider_bar(const Layout *lay, int y, int *bx, int *by, int *bw) {
-    *bx = lay->value_x;
+    *bx = lay->value_x + 3 * lay->advance + 8;
     *by = y + 5;
-    *bw = lay->value_w - 8;
+    *bw = lay->value_x + lay->value_w - 6 - *bx;
     if (*bw > 132) *bw = 132;
+    if (*bw < 40) *bw = 40;
 }
 
 static void pages_input(struct CPUState *cpu, uint32_t ra) {
@@ -609,9 +610,16 @@ static void draw_pages(struct CPUState *cpu, uint32_t ra) {
             s_levels_page = g_pcs.page;
         }
         /* Page title in the OPTIONS header's place and colour. */
-        int tw = text_width(p->caps, PCS_BIG_ADVANCE), tx = (SCREEN_W - tw) / 2;
-        if (tx < LOGO_RIGHT) tx = LOGO_RIGHT + (SCREEN_W - 12 - LOGO_RIGHT - tw) / 2;
-        emit_text(p->caps, tx, TITLE_Y, rd32(rec(2) + 0x10), PCS_BIG_ADVANCE);
+        /* Centred like OPTIONS; a long title moves right of the logo and,
+         * if it still does not fit, closes up its letter spacing. */
+        int adv = PCS_BIG_ADVANCE, tw = text_width(p->caps, adv), tx = (SCREEN_W - tw) / 2;
+        if (tx < LOGO_RIGHT) {
+            const int room = SCREEN_W - 12 - LOGO_RIGHT;
+            while (adv > 17 && text_width(p->caps, adv) > room) --adv;
+            tw = text_width(p->caps, adv);
+            tx = LOGO_RIGHT + (room - tw) / 2;
+        }
+        emit_text(p->caps, tx, TITLE_Y, rd32(rec(2) + 0x10), adv);
         const Layout lay = page_layout(p);
         for (int i = 0; i < p->count && i < 64; ++i)
             s_levels[i] = step_level(s_levels[i], row_target(&p->rows[i], i == g_pcs.cursor));
@@ -635,9 +643,9 @@ static void draw_pages(struct CPUState *cpu, uint32_t ra) {
                     draw_slider(&lay, y, fill, level);
                     char num[16];
                     pcs_row_value(row, 1, num, sizeof num);
-                    int bx, by, bw;
-                    slider_bar(&lay, y, &bx, &by, &bw);
-                    emit_small(num, bx + bw + 8, y + 3, grey(level));
+                    /* Right-aligned in a three-digit field. */
+                    emit_text(num, lay.value_x + (3 - (int)strlen(num)) * lay.advance, y,
+                              grey(level), lay.advance);
                 } else {
                     pcs_row_value(row, 1, buf, sizeof buf);
                     const int blink = row->kind == PCS_ROW_BIND && g_pcs.capture_bind == row->id;
@@ -648,8 +656,12 @@ static void draw_pages(struct CPUState *cpu, uint32_t ra) {
                         emit_text(buf, lay.value_x, y, grey(level), adv);
                     }
                 }
-                if (row->kind == PCS_ROW_VALUE && pcs_setting_pending_restart(row->id))
-                    emit_small("*", lay.label_x - 14, y + 3, grey(level));
+                if (row->kind == PCS_ROW_VALUE && pcs_setting_pending_restart(row->id)) {
+                    /* Marked row: saved, applies at the next start. */
+                    const int mx = lay.label_x - 9, my = y + 8;
+                    emit_triangle(mx, my - 5, mx - 5, my, mx + 5, my, grey(level));
+                    emit_triangle(mx - 5, my, mx + 5, my, mx, my + 5, grey(level));
+                }
                 break;
             }
             default:
@@ -672,7 +684,7 @@ static void draw_pages(struct CPUState *cpu, uint32_t ra) {
             snprintf(line, sizeof line, "%s", g_pcs.notice_caps);
             colour = grey(0xd0);
         } else if (pcs_any_restart_pending() && (s_frame / 150u) % 2u) {
-            snprintf(line, sizeof line, "* RESTART TO APPLY");
+            snprintf(line, sizeof line, "%s", PCS_RESTART_LINE_CAPS);
         } else {
             pcs_prompt(1, line, sizeof line);
         }
@@ -722,6 +734,15 @@ static int options_draw_hook(struct CPUState *cpu, uint32_t address) {
     else draw_options(cpu, ra);
     psx_mod_counter_add(g_pcs.open ? "ct2.pcs.draw_page" : "ct2.pcs.draw_options", 1);
     return 1;
+}
+
+/* After a savestate load: guest memory is the saved one, ours is not. */
+void pcs_title_reset(void) {
+    if (g_pcs.open && g_pcs.style == PCS_STYLE_TITLE) pcs_ui_close();
+    s_last_seen = 0;
+    s_pc_row = 0;
+    s_levels_page = -1;
+    s_db_seen[0] = s_db_seen[1] = 0;
 }
 
 void pcs_title_activate(void) {

@@ -40,6 +40,7 @@ bool g_open = false;
 bool g_guard = false;           /* closed, waiting for every press to be released */
 int g_device = PCS_DEV_KEYBOARD;
 int g_pad_style = PCS_PAD_XBOX;
+int g_pad_style_forced = -1;   /* test bench override */
 
 int g_queue[32];
 int g_q_head = 0, g_q_tail = 0;
@@ -55,6 +56,7 @@ int g_stick_x = 0, g_stick_y = 0;   /* -1/0/+1 with hysteresis */
 /* Pointer in game-screen pixels. */
 int g_px = -1, g_py = -1;
 bool g_pointer_valid = false, g_pointer_moved = false;
+int g_display_w = 320, g_display_h = 240;
 float g_last_mx = -1e9f, g_last_my = -1e9f;
 int g_click = 0, g_click_age = 0;
 
@@ -138,6 +140,7 @@ const char* pad_button_token(int button) {
 }
 
 void note_pad_style(SDL_JoystickID which) {
+    if (g_pad_style_forced >= 0) { g_pad_style = g_pad_style_forced; return; }
     switch (SDL_GetGamepadTypeForID(which)) {
     case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5:
         g_pad_style = PCS_PAD_PLAYSTATION; break;
@@ -167,6 +170,8 @@ void update_pointer(SDL_WindowID id, float mx, float my) {
     GpuDisplayInfo info;
     gpu_get_display_info(&info);
     const int dw = info.width ? int(info.width) : 320, dh = info.height ? int(info.height) : 240;
+    g_display_w = dw;
+    g_display_h = dh;
     const float fx = (mx - float(rx)) / float(rw), fy = (my - float(ry)) / float(rh);
     g_pointer_valid = fx >= 0.f && fx < 1.f && fy >= 0.f && fy < 1.f;
     g_px = int(fx * float(dw));
@@ -401,11 +406,19 @@ const char* pcs_input_debug(void) {
     return buf;
 }
 int pcs_input_pad_style(void) { return g_pad_style; }
+void pcs_input_force_pad_style(int style) {
+    g_pad_style_forced = style;
+    if (style >= 0) g_pad_style = style;
+}
 
 int pcs_input_pointer(int* x, int* y) {
     if (x) *x = g_px;
     if (y) *y = g_py;
     return g_pointer_valid;
+}
+void pcs_input_display(int* w, int* h) {
+    *w = g_display_w;
+    *h = g_display_h;
 }
 int pcs_input_pointer_moved(void) {
     const bool m = g_pointer_moved;

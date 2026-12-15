@@ -17,12 +17,26 @@
 void pcs_title_activate(void);
 void pcs_title_vblank(void);
 void pcs_title_status(char *out, int cap);
+void pcs_title_reset(void);
+void pcs_pause_activate(void);
+void pcs_pause_vblank(void);
+void pcs_pause_status(char *out, int cap);
+void pcs_pause_reset(void);
 
 static int s_settings_ready;
 
 static void pcs_activate(void) {
     pcs_input_init();
     pcs_title_activate();
+    pcs_pause_activate();
+}
+
+/* A savestate was loaded: the pages' host state no longer matches the
+ * guest's, so they close and the style modules forget what they saw. */
+static void pcs_savestate_loaded(void) {
+    pcs_title_reset();
+    pcs_pause_reset();
+    pcs_input_flush();
 }
 
 static void pcs_vblank(void) {
@@ -31,6 +45,7 @@ static void pcs_vblank(void) {
         s_settings_ready = 1;
     }
     pcs_title_vblank();
+    pcs_pause_vblank();
     pcs_input_tick();
     pcs_settings_service();
 }
@@ -40,6 +55,29 @@ static int cmd_status(const char *args, char *reply, int cap) {
     (void)args;
     pcs_title_status(reply, cap);
     return 1;
+}
+
+static int cmd_pause_status(const char *args, char *reply, int cap) {
+    (void)args;
+    pcs_pause_status(reply, cap);
+    return 1;
+}
+
+/* "pcs_fontcheck": every string the pages can draw, checked against the
+ * glyphs of the font that draws them: the title style's big capital font
+ * (built-in and composed glyphs) and the Pause Menu's mixed-case font. */
+static int cmd_fontcheck(const char *args, char *reply, int cap) {
+    (void)args;
+    char big[1024] = "", pause[1024] = "";
+    const int nb = pcs_ui_validate(1, big, (int)sizeof big) +
+                   pcs_settings_validate(1, big, (int)sizeof big);
+    const int np = pcs_ui_validate(0, pause, (int)sizeof pause) +
+                   pcs_settings_validate(0, pause, (int)sizeof pause);
+    snprintf(reply, (size_t)cap,
+             "{\"ok\":%s,\"title_font\":{\"unsupported\":%d,\"strings\":[%s]},"
+             "\"pause_font\":{\"unsupported\":%d,\"strings\":[%s]}}",
+             nb + np ? "false" : "true", nb, big, np, pause);
+    return nb + np == 0;
 }
 
 /* "pcs_mouse X Y [move|left|right|wheelup|wheeldown|none]": X Y in game-screen
@@ -124,10 +162,25 @@ static int cmd_axis(const char *args, char *reply, int cap) {
     return 1;
 }
 
+/* "pcs_padstyle N": prompts as for a PlayStation (0), Xbox (1) or Nintendo
+ * (2) controller whatever is connected; -1 detects again. Test bench only. */
+static int cmd_padstyle(const char *args, char *reply, int cap) {
+    int style = -1;
+    if (args) sscanf(args, "%d", &style);
+    if (style > PCS_PAD_NINTENDO) style = -1;
+    pcs_input_force_pad_style(style);
+    snprintf(reply, (size_t)cap, "{\"ok\":true,\"style\":%d}", style);
+    return 1;
+}
+
 PSX_MOD_CONSTRUCTOR(ct2_register_pc_settings) {
     (void)psx_mod_register_activation_plugin("ct2.pc-settings", pcs_activate);
     (void)psx_mod_register_vblank_plugin("ct2.pc-settings", pcs_vblank);
+    (void)psx_mod_register_savestate_plugin("ct2.pc-settings", pcs_savestate_loaded);
     (void)psx_mod_register_command("pcs", cmd_status);
+    (void)psx_mod_register_command("pcs_pause", cmd_pause_status);
     (void)psx_mod_register_command("pcs_mouse", cmd_mouse);
+    (void)psx_mod_register_command("pcs_fontcheck", cmd_fontcheck);
     (void)psx_mod_register_command("pcs_axis", cmd_axis);
+    (void)psx_mod_register_command("pcs_padstyle", cmd_padstyle);
 }
