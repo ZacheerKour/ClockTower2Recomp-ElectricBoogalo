@@ -64,7 +64,10 @@ Every label drawn with this font must be checked against this set
   = confirm, `0x00a0` Circle/Square = back, `0xa840` toggles a value).
 * Up/down delta helper: `0x80081f88` (returns -1/0/+1).
 * **PlayStation Mouse support is built in**: when the mouse flag at `0x8007314a` is
-  set, `0x8007c888` hit-tests the pointer and returns the row under it.
+  set, `0x8007c888` hit-tests the pointer and returns the row under it. The port
+  presents a PS1 Mouse to player 1 by default (`game.toml [controller]
+  p1_device = "mouse"`), and PC Settings > Controls can switch between Mouse,
+  Keyboard and Controller; mouse changes apply at the next start.
 * Sound effects: `0x8004ceb4(sound, 0, 0x3f, 0x3f)` with separate sounds for
   toggle, confirm and back.
 

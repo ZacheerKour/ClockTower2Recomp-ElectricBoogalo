@@ -55,6 +55,11 @@ render_thread = true
 
 [controller]
 default_mode = "digital"
+# Clock Tower II has built-in PlayStation Mouse support. Present a PS1 Mouse
+# to player 1 by default so the pointer moves and clicks in gameplay and the
+# game's own menus; Keyboard or Controller can still be chosen in the launcher
+# or PC Settings > Controls (Mouse changes apply after a restart).
+p1_device = "mouse"
 
 # Online mount gate: digests + track count + optional TOC fingerprint
 # (see docs/NETPLAY.md).

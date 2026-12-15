@@ -78,6 +78,15 @@ Start `build/quick/ClockTower2`. It looks for your copy of the game and starts i
 * It remembers your disc and fullscreen choice in `launcher.ini` next to it.
   It never reads or writes your game saves.
 
+In the game, player 1 uses a **PlayStation Mouse** by default: move the
+pointer to look around, left click to interact/confirm, and right click to open
+the Pause Menu or go back. The game's built-in mouse support also drives its
+Save/Load screens. To use the keyboard or a controller instead, choose a pad
+**Type** and its **Input** in the launcher, or use **PC Settings > Controls >
+Player 1 Uses**; both are saved, and a mouse/keyboard/controller switch applies
+after restarting the game. PS1 Mouse speed and pointer capture are under
+**PC Settings > Controls**. Ctrl+F10 releases or recaptures the mouse.
+
 From a terminal: `ClockTower2 --list` prints what it finds, `--search <folder>`
 adds a folder (`--no-default-search` skips the usual ones), and anything after
 `--` is passed to the game. To skip the launcher, start the game directly with
