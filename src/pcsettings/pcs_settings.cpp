@@ -138,7 +138,7 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* BLENDING */          TOGGLE(1, 1, "video.accurate_blending"),
     /* BLOOM */             SLIDER(0, 20, 1, 0, 1, "video.bloom"),
     /* RENDERER */          CHOICE(kRendererCaps, kRendererText, 0, 1, nullptr),
-    /* RENDER_THREAD */     TOGGLE(0, 1, nullptr),
+    /* RENDER_THREAD */     TOGGLE(1, 1, nullptr),   /* game.toml [video] render_thread = true */
     /* PRESENT_THREAD */    TOGGLE(0, 1, nullptr),
     /* AUTO_RES */          TOGGLE(0, 1, "video.dynamic_resolution"),
     /* SUPERSAMPLE */       SLIDER(1, 4, 1, 1, 1, "video.supersample"),
@@ -157,6 +157,10 @@ int g_boot[PCS_S_COUNT];
 int g_value[PCS_S_COUNT];       /* what the menu shows (the saved value) */
 bool g_pending[PCS_S_COUNT];    /* saved, but this session runs another value */
 bool g_inited = false;
+/* The session started with Automatic resolution. Only then did the GL
+ * backend allocate the levels dynamic resolution steps between, so a live
+ * change into Automatic sets the scale now but steps only after a restart. */
+bool g_boot_auto_res = false;
 bool g_vulkan = false;
 PsxHostVideoSettings g_video{};
 bool g_video_dirty = false;
@@ -305,7 +309,14 @@ void write_saved(int id, int value, UserSettings& s) {
     case PCS_S_RESOLUTION:
         if (reset) { s.extra_player_settings.erase("video.internal_resolution");
                      s.extra_player_settings.erase("video.dynamic_resolution"); return; }
-        if (value == 7) { s.extra_player_settings["video.dynamic_resolution"] = "true"; return; }
+        if (value == 7) {
+            /* Automatic is Match display with dynamic resolution, as it is
+             * live; saving only the dynamic flag would start the next session
+             * with the old fixed scale as its ceiling. */
+            s.extra_player_settings["video.internal_resolution"] = "auto";
+            s.extra_player_settings["video.dynamic_resolution"] = "true";
+            return;
+        }
         s.extra_player_settings["video.dynamic_resolution"] = "false";
         s.extra_player_settings["video.internal_resolution"] = psx_ir_id_for(PSX_IR_SCALE(kResScales[value]));
         return;
@@ -585,6 +596,7 @@ void pcs_settings_init(void) {
     g_value[PCS_S_SCANLINE_STRENGTH] = std::clamp(int(std::lround(strength * 100.f)), 0, 100);
     for (int i = 0; i < PCS_S_COUNT; ++i)
         if (!kSpecs[i].restart) g_boot[i] = g_value[i];
+    g_boot_auto_res = g_value[PCS_S_RESOLUTION] == 7;
 }
 
 int pcs_setting_info(int id, PcsValueInfo* out) {
@@ -700,6 +712,7 @@ int pcs_setting_set(int id, int value) {
     } else {
         g_pending[id] = value != g_boot[id];
     }
+    if (id == PCS_S_RESOLUTION) g_pending[id] = value == 7 && !g_boot_auto_res;
     UserSettings s = load();
     write_saved(id, value, s);
     if (!save(s)) return PCS_SET_REFUSED;

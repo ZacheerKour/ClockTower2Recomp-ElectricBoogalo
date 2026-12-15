@@ -22,11 +22,24 @@ sudo apt install git build-essential cmake ninja-build python3 \
 git clone --recurse-submodules <this repository>
 cd ClockTower2Recomp
 python3 psxrecomp/tools/title.py build --project-root . --mode quick \
+    --cmake-arg=-DCMAKE_BUILD_TYPE=Release \
     --disc "/path/to/Clock Tower II - The Struggle Within (USA).cue"
 ```
 
+`-DCMAKE_BUILD_TYPE=Release` builds optimized code; leave it out for a debug
+build (10-15% slower). PSXRecomp's `--mode release` also needs your own
+retail BIOS image.
+
 Windows and macOS follow PSXRecomp's
 [getting started guide](psxrecomp/docs/GETTING_STARTED.md).
+
+## Performance
+
+The game runs at 60 fps. The render thread is on by default. If your GPU can't
+hold 60 fps at the default 4x render scale, set **PC Settings > Graphics >
+Render Scale** to **Automatic**. It draws at your screen's resolution and
+lowers the scale, down to the original 1x, whenever a frame would be late.
+Measurements and details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Development tools
 

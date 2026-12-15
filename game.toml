@@ -44,6 +44,14 @@ hide_hidden_mod_features = true
 [video]
 renderer = "opengl"
 aspect_ratio = "4:3"
+# Automatic resolution may step all the way down to the original 1x when a
+# frame would be late, so it holds 60 fps on any GPU and screen size.
+# (The engine default floor is 720 lines, i.e. 3x.)
+dynamic_resolution_min = "native"
+# OpenGL work runs on its own thread, overlapping the game: a frame costs
+# max(game, rendering) instead of their sum. The player can turn it off in
+# PC Settings > Performance (applies at the next start).
+render_thread = true
 
 [controller]
 default_mode = "digital"
