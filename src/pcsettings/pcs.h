@@ -73,6 +73,7 @@ void pcs_settings_init(void);                 /* load boot values once */
 int  pcs_setting_info(int id, PcsValueInfo *out);
 int  pcs_setting_get(int id);
 int  pcs_setting_default(int id);
+void pcs_settings_sync_live(void);   /* re-read values that change outside the menu */
 int  pcs_setting_set(int id, int value);      /* saves immediately */
 int  pcs_setting_enabled(int id);             /* 0 = greyed out */
 /* 1 while the saved value differs from the one this session started with and

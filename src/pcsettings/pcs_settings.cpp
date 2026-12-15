@@ -184,6 +184,45 @@ std::string number_text(double v) {
     return buf;
 }
 
+/* The game window (the runtime opens one). */
+SDL_Window* game_window() {
+    int n = 0;
+    SDL_Window** wins = SDL_GetWindows(&n);
+    SDL_Window* w = wins && n > 0 ? wins[0] : nullptr;
+    SDL_free(wins);
+    return w;
+}
+
+/* Window Size choice (0 = 1x .. 3x = 4x) of the window as it is now, or -1. */
+int window_size_now() {
+    SDL_Window* win = game_window();
+    int w = 0, h = 0;
+    if (!win || !SDL_GetWindowSize(win, &w, &h) || w <= 0) return -1;
+    return std::clamp((w + 160) / 320, 1, 4) - 1;
+}
+
+/* Largest Window Size choice whose window, frame included, fits the usable
+ * area of the screen the game is on. */
+int window_size_max() {
+    SDL_Window* win = game_window();
+    const SDL_DisplayID d = win ? SDL_GetDisplayForWindow(win) : SDL_GetPrimaryDisplay();
+    SDL_Rect r{};
+    /* psx_sdl.h keeps the SDL2 convention here: 0 means success. */
+    if (!d || psx_sdl_get_display_usable_bounds(d, &r) != 0 || r.w <= 0 || r.h <= 0) return 3;
+    int top = 0, left = 0, bottom = 0, right = 0;
+    if (win) (void)SDL_GetWindowBordersSize(win, &top, &left, &bottom, &right);
+    int best = 0;
+    for (int scale = 2; scale <= 4; ++scale)
+        if (scale * 320 + left + right <= r.w && scale * 240 + top + bottom <= r.h) best = scale - 1;
+    return best;
+}
+
+/* A setting's default; Window Size's is the largest that fits the screen. */
+int spec_default(int id) {
+    if (id == PCS_S_WINDOW_SIZE) return std::min(kSpecs[id].def, window_size_max());
+    return kSpecs[id].def;
+}
+
 int video_resolution_index(int ir) {
     if (psx_ir_is_auto(ir)) return 7;
     for (int i = 0; i < 7; ++i) if (ir == PSX_IR_SCALE(kResScales[i])) return i;
@@ -256,7 +295,10 @@ void write_saved(int id, int value, UserSettings& s) {
     };
     switch (id) {
     case PCS_S_SCREEN_MODE: s.has_fullscreen = !reset; s.fullscreen = reset ? 0 : value; return;
-    case PCS_S_WINDOW_SIZE: s.has_window_width = !reset; s.window_width = (reset ? sp.def + 1 : value + 1) * 320; return;
+    case PCS_S_WINDOW_SIZE:
+        s.has_window_width = !reset;
+        s.window_width = (reset ? spec_default(id) + 1 : value + 1) * 320;
+        return;
     case PCS_S_VSYNC: s.has_vsync = !reset; s.vsync = kVsyncValues[reset ? sp.def : value]; return;
     case PCS_S_CRT: put(sp.key, kCrtIds[value < 0 ? 0 : value]); return;
     case PCS_S_SCANLINE_STRENGTH: put(sp.key, number_text(value / 100.0)); return;
@@ -557,11 +599,24 @@ int pcs_setting_info(int id, PcsValueInfo* out) {
     out->text = sp.text;
     out->restart = sp.restart;
     if (id == PCS_S_RENDERER && !g_vulkan) { out->count = 2; out->maximum = 1; }
+    if (id == PCS_S_WINDOW_SIZE) {
+        /* Offer only the sizes that fit the screen. */
+        out->maximum = window_size_max();
+        out->count = out->maximum + 1;
+    }
     return 1;
 }
 
+/* Pages opening: read back what can change outside the menu (the player
+ * can resize the window, the runtime picks a first size that fits). */
+void pcs_settings_sync_live(void) {
+    if (!g_inited) return;
+    const int size = window_size_now();
+    if (size >= 0 && g_value[PCS_S_SCREEN_MODE] == 0) g_value[PCS_S_WINDOW_SIZE] = size;
+}
+
 int pcs_setting_get(int id) { return id >= 0 && id < PCS_S_COUNT ? g_value[id] : 0; }
-int pcs_setting_default(int id) { return id >= 0 && id < PCS_S_COUNT ? kSpecs[id].def : 0; }
+int pcs_setting_default(int id) { return id >= 0 && id < PCS_S_COUNT ? spec_default(id) : 0; }
 
 int pcs_setting_enabled(int id) {
     const PsxMenuHost* h = host();
@@ -659,7 +714,7 @@ void pcs_settings_reset(const int* ids, int count) {
         if (id < 0 || id >= PCS_S_COUNT) continue;
         /* Live fields: set through the normal path so they apply now. */
         if (!kSpecs[id].restart && id != PCS_S_ANTIALIAS && id != PCS_S_DITHERING) {
-            const int def = kSpecs[id].def;
+            const int def = spec_default(id);
             if (g_value[id] != def) {
                 /* An earlier reset on the page can have greyed this one out
                  * (Scanlines off greys Scanline Depth): store it anyway. */
@@ -677,7 +732,7 @@ void pcs_settings_reset(const int* ids, int count) {
             continue;
         }
         write_saved(id, -1, s);
-        g_value[id] = kSpecs[id].def;
+        g_value[id] = spec_default(id);
         g_pending[id] = g_value[id] != g_boot[id];
     }
     (void)save(s);

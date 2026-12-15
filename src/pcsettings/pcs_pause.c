@@ -546,8 +546,11 @@ static int dispatch_hook(struct CPUState *cpu, uint32_t address) {
     uint16_t inject = 0;
     int gx, gy;
     const int valid = host_pointer(&gx, &gy);
-    if (valid && pcs_input_pointer_moved()) pointer_set(cpu, ra, gx, gy);
+    const int moved = pcs_input_pointer_moved();
     const int click = pcs_input_take_click();
+    /* A left click also brings the game's pointer to the mouse: the game may
+     * have moved its pointer (a screen opened) while the mouse stood still. */
+    if (valid && (moved || click == 1)) pointer_set(cpu, ra, gx, gy);
     if (click == 1 && valid) inject = PAD_CROSS;
     else if (click == 2) inject = PAD_CIRCLE;
     wr16(G_PAD_PRESSED, (uint16_t)(pressed | inject));
@@ -616,16 +619,18 @@ void pcs_pause_activate(void) {
 
 void pcs_pause_status(char *out, int cap) {
     const int res = pause_resident();
+    PcsValueInfo size;
+    if (!pcs_setting_info(PCS_S_WINDOW_SIZE, &size)) size.maximum = -1;
     const uint32_t menu = res ? rd32(G_WIN_MENU) : 0;
     snprintf(out, (size_t)cap,
              "{\"active\":%d,\"resident\":%d,\"state\":%d,\"menu\":%u,\"menu_flags\":%u,"
              "\"page_win\":%u,\"on_row\":%d,\"pointer\":[%d,%d],\"open\":%d,\"style\":%d,"
              "\"page\":%d,\"row\":%d,\"scroll\":%d,\"capture\":%d,\"heap\":%u,"
-             "\"notice\":\"%s\",\"input_open\":%d,%s}",
+             "\"notice\":\"%s\",\"input_open\":%d,\"window_size_max\":%d,%s}",
              s_active, res, res ? (int)rd32(G_STATE) : -1, menu, menu ? rd32(menu + W_FLAGS) : 0,
              s_page_win, s_on_row, res ? rds16(G_POINTER) : 0, res ? rds16(G_POINTER + 2) : 0,
              g_pcs.open, g_pcs.style, g_pcs.page, g_pcs.cursor, g_pcs.scroll, g_pcs.capture_bind,
              res ? heap_largest() : 0,
              g_pcs.notice_frames > 0 && g_pcs.notice_text ? g_pcs.notice_text : "",
-             pcs_input_is_open(), pcs_input_debug());
+             pcs_input_is_open(), size.maximum, pcs_input_debug());
 }

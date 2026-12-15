@@ -184,6 +184,7 @@ void pcs_ui_open(int visible_rows, int style) {
     g_pcs.visible = visible_rows;
     g_pcs.capture_bind = -1;
     for (int i = 0; i < PCS_PAGE_COUNT; ++i) g_pcs.stack_cursor[i] = -1;
+    pcs_settings_sync_live();
     enter_page(PCS_PAGE_ROOT, -1);
     pcs_input_set_open(1);
 }
