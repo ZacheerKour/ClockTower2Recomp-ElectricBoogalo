@@ -36,6 +36,7 @@
 
 extern "C" void psx_video_set_scanlines(int on, float strength);  // main.cpp
 extern "C" int  psx_video_get_scanlines(float* strength);         // main.cpp
+extern "C" int  psx_debug_window_size(int w, int h);              // main.cpp; drains render thread first
 
 namespace {
 
@@ -895,14 +896,16 @@ void pcs_settings_service(void) {
     if (g_window_scale_post) {
         const int scale = g_window_scale_post;
         g_window_scale_post = 0;
-        if (h && h->session_set) {
-            (void)h->session_set(PSX_MENU_SESSION_WINDOW_SCALE, scale);
-        } else {
-            int n = 0;
-            SDL_Window** wins = SDL_GetWindows(&n);
-            if (wins && n > 0 && !(SDL_GetWindowFlags(wins[0]) & SDL_WINDOW_FULLSCREEN))
-                SDL_SetWindowSize(wins[0], scale * 320, scale * 240);
-            SDL_free(wins);
+        SDL_Window* win = game_window();
+        if (win && !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) {
+            int cw = 0, ch = 0;
+            SDL_GetWindowSize(win, &cw, &ch);
+            const int w = scale * 320;
+            const int h = (cw > 0 && ch > 0) ? (w * ch / cw) : (scale * 240);
+            // The runtime applies this through its render-thread sync point:
+            // resizing an OpenGL window while the render thread still draws
+            // races the drawable swap on Windows.
+            (void)psx_debug_window_size(w, h > 0 ? h : scale * 240);
         }
     }
     if (g_scanlines_post) {

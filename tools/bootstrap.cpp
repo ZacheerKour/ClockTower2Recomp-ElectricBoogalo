@@ -353,9 +353,14 @@ void OnPrepFinished() {
         SetState(State::Error, L"Could not prepare the game.");
         g.detail = logHint;
         InvalidateRect(g.hwnd, nullptr, FALSE);
-        MessageBoxW(g.hwnd,
-                    (L"Preparation failed (exit " + std::to_wstring(code) + L").\n\n" + logHint).c_str(),
-                    L"Clock Tower II", MB_OK | MB_ICONERROR);
+        std::wstring message = L"Preparation failed (exit " + std::to_wstring(code) + L").\n\n" + logHint;
+        std::wstring tail = ReadUtf8(g.consoleLog);
+        if (tail.empty()) tail = ReadUtf8(g.logFile);
+        if (!tail.empty()) {
+            if (tail.size() > 700) tail = tail.substr(tail.size() - 700);
+            message += L"\n\n" + tail;
+        }
+        MessageBoxW(g.hwnd, message.c_str(), L"Clock Tower II", MB_OK | MB_ICONERROR);
     }
 }
 
