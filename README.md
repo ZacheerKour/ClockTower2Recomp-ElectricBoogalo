@@ -35,7 +35,9 @@ Windows and macOS follow PSXRecomp's
 * `tools/psxctl.py` sends one debug-server command (`ping`, `screenshot`, `read_ram`, ...).
 * `tools/ct2drive.py` drives the game: named button presses, waits, screenshots.
 
-Reverse-engineering notes: [docs/OPTIONS_MENU_RE.md](docs/OPTIONS_MENU_RE.md).
+Reverse-engineering notes: [docs/OPTIONS_MENU_RE.md](docs/OPTIONS_MENU_RE.md),
+[docs/PAUSE_MENU_RE.md](docs/PAUSE_MENU_RE.md).
+Screenshots of the PC Settings menu: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 ## Legal
 
