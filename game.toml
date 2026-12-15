@@ -1,0 +1,54 @@
+# Autofilled by tools/new_project_layout/probe_disc.py from your legal dump.
+# Review before shipping. Runtime quirks / overlay seeds still need hand work.
+
+[game]
+name = "Clock Tower II - The Struggle Within"
+id = "SLUS-00695"
+players = 2
+exe = "disc/SLUS_006.95"
+disc = "disc/Clock Tower II - The Struggle Within (USA).cue"
+load_address = "0x80010000"
+entry_pc = "0x800157F0"
+text_size = "0x00056000"
+stack_base = "0x801FFFF0"
+
+# Digests are for data Track 01 (first BINARY FILE / TRACK 01).
+[prepare_disc]
+out_dir = "disc"
+bin_name = "Clock Tower II - The Struggle Within (USA).bin"
+cue_name = "Clock Tower II - The Struggle Within (USA).cue"
+boot_exe = "SLUS_006.95"
+known_sizes = [428922480]
+known_md5 = [
+  "8d50a909b995d23d4d3087a66ee9af57",
+]
+known_sha1 = [
+  "a3f9742d9d94ae8e88ade8a4aa9b80939dd5aa9a",
+]
+known_crc32 = [
+  "46a5e547",
+]
+
+[recompiler]
+seeds = "seeds/ghidra_funcs.txt"
+out_dir = "build/generated/game"
+strict = true
+
+[runtime]
+window_title = "Clock Tower II - The Struggle Within Recompiled"
+memcard_dir = "saves"
+overlay_cache = true
+
+[video]
+renderer = "opengl"
+aspect_ratio = "4:3"
+
+[controller]
+default_mode = "digital"
+
+# Online mount gate: digests + track count + optional TOC fingerprint
+# (see docs/NETPLAY.md).
+[netplay]
+require_cue = true
+required_tracks = 1
+required_disc_fp = "06459f9300b341e0851bdf8c09224ef7b22138cf8591ad19276f39000d40e154"

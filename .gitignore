@@ -1,0 +1,6 @@
+build/
+disc/
+saves/
+*.mcr
+__pycache__/
+*.pyc
