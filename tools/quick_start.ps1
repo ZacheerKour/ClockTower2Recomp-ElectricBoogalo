@@ -10,10 +10,12 @@ param(
     [Parameter(Position = 0)]
     [string]$Disc = '',
     [switch]$NoLaunch,
-    [switch]$Rebuild
+    [switch]$Rebuild,
+    [string]$StatusFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
+$script:StatusFile = $StatusFile
 $Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 Set-Location -LiteralPath $Root
 
@@ -24,6 +26,16 @@ $ToolchainSha256 = '28da9742385e7ff875b3d9311e8ed89dbdc84f27b6ecba2bc0d0acc11f6d
 function Write-Step([string]$Message) {
     Write-Host ""
     Write-Host "==> $Message" -ForegroundColor Cyan
+    if ($script:StatusFile) {
+        try {
+            $parent = Split-Path -Parent $script:StatusFile
+            if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+                New-Item -ItemType Directory -Force -Path $parent | Out-Null
+            }
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [IO.File]::WriteAllText($script:StatusFile, $Message, $utf8)
+        } catch { }
+    }
 }
 
 function Test-Toolchain([string]$Dir) {
@@ -306,6 +318,7 @@ try {
     if (-not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath $game)) {
         throw 'The build finished but the launcher or game executable is missing.'
     }
+    Write-Step "Ready to play"
     if ($NoLaunch) {
         Write-Host "Ready: $launcher"
         Write-Host "Disc:  $discPath"

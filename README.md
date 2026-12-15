@@ -29,9 +29,10 @@ menu drawn with the game's own menus and fonts.
      already cached, it downloads it to `%LOCALAPPDATA%\ClockTower2Recomp` (about 200 MB, one time).
    - It then builds the port once and opens the Clock Tower II launcher with your disc selected. Press
      **PLAY**.
-   - Later runs skip the build and open the launcher straight away. Use `.\Play.exe -Rebuild` to force a
-     rebuild, or `.\Play.exe -NoLaunch` to only prepare the build. `Play.cmd` runs the same starter if
-     you prefer a script; its source is in `tools/quick_start.ps1`.
+   - Later runs skip the build and open straight to the same window with **PLAY** ready. Use
+     `.\Play.exe -Rebuild` to force a rebuild, or `.\Play.exe -NoLaunch` to only prepare the build.
+     The window's source is `tools/bootstrap.cpp`; the hidden preparation helper is
+     `tools/quick_start.ps1`.
 
 The repository still contains no game data or BIOS; you supply your own disc.
 
