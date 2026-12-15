@@ -58,6 +58,10 @@ int g_px = -1, g_py = -1;
 bool g_pointer_valid = false, g_pointer_moved = false;
 int g_display_w = 320, g_display_h = 240;
 float g_last_mx = -1e9f, g_last_my = -1e9f;
+/* Set when the window moves or changes size: the next motion event only
+ * re-reads where the mouse is, because its window position changed while
+ * the mouse itself stayed still. */
+bool g_rebase = false;
 int g_click = 0, g_click_age = 0;
 
 /* Rebind capture. */
@@ -176,7 +180,11 @@ void update_pointer(SDL_WindowID id, float mx, float my) {
     g_pointer_valid = fx >= 0.f && fx < 1.f && fy >= 0.f && fy < 1.f;
     g_px = int(fx * float(dw));
     g_py = int(fy * float(dh));
-    if (std::fabs(mx - g_last_mx) + std::fabs(my - g_last_my) >= 2.f) {
+    if (g_rebase) {
+        g_rebase = false;
+        g_last_mx = mx;
+        g_last_my = my;
+    } else if (std::fabs(mx - g_last_mx) + std::fabs(my - g_last_my) >= 2.f) {
         g_pointer_moved = true;
         g_last_mx = mx;
         g_last_my = my;
@@ -306,6 +314,14 @@ int handle_event(const SDL_Event* ev) {
         if (ev->wheel.y > 0) push(PCS_IN_WHEEL_UP);
         else if (ev->wheel.y < 0) push(PCS_IN_WHEEL_DOWN);
         return 1;
+    case SDL_EVENT_WINDOW_MOVED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        g_rebase = true;
+        return 0;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         std::memset(g_key_down, 0, sizeof g_key_down);
         g_pad_buttons_down = g_mouse_buttons_down = 0;
