@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <sstream>
 
@@ -30,7 +31,10 @@ std::string upper(std::string s) {
     for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
     return s;
 }
-std::string ext_of(const fs::path& p) { return lower(p.extension().string()); }
+// libc++'s path::string() throws for characters outside the current locale on
+// Windows. Keep all path <-> display/CLI conversions in UTF-8 instead.
+std::string path_u8(const fs::path& p) { return p.u8string(); }
+std::string ext_of(const fs::path& p) { return lower(path_u8(p.extension())); }
 std::string trim(const std::string& s) {
     std::size_t a = 0, b = s.size();
     while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
@@ -135,10 +139,20 @@ public:
         if (chd_open_file(file_, CHD_OPEN_READ, nullptr, &chd_) != CHDERR_NONE) chd_ = nullptr;
         if (!chd_) return;
         const chd_header* h = chd_get_header(chd_);
+        if (!h) return;
         unit_ = h->unitbytes ? h->unitbytes : 2448;
         hunk_bytes_ = h->hunkbytes;
+        // Reject malformed headers instead of trusting them for allocation and copies.
+        if (unit_ < 2352 || hunk_bytes_ < unit_ || hunk_bytes_ > (64u << 20)) return;
         per_hunk_ = hunk_bytes_ / unit_;
-        hunk_.resize(hunk_bytes_);
+        if (per_hunk_ == 0) return;
+        try {
+            hunk_.resize(hunk_bytes_);
+        } catch (const std::exception&) {
+            per_hunk_ = 0;
+            return;
+        }
+        valid_ = true;
     }
     ~ChdSectors() override {
         if (chd_) chd_close(chd_);
@@ -146,7 +160,7 @@ public:
     }
     ChdSectors(const ChdSectors&) = delete;
     ChdSectors& operator=(const ChdSectors&) = delete;
-    bool ok() const { return chd_ && per_hunk_ > 0; }
+    bool ok() const { return chd_ && valid_ && per_hunk_ > 0; }
     int sector_size() const override { return 2352; }
     bool raw(std::uint32_t lba, std::uint8_t* out) override {
         const std::uint32_t hunk = lba / per_hunk_;
@@ -154,13 +168,17 @@ public:
             if (chd_read(chd_, hunk, hunk_.data()) != CHDERR_NONE) return false;
             cached_ = hunk;
         }
-        std::memcpy(out, hunk_.data() + std::size_t(lba % per_hunk_) * unit_, 2352);
+        const std::size_t offset = std::size_t(lba % per_hunk_) * unit_;
+        if (offset + 2352 > hunk_.size()) return false;
+        std::memcpy(out, hunk_.data() + offset, 2352);
         return true;
     }
     // Tracks from the CD metadata: frames and pregap of each.
     bool tracks(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out, bool& audio_any) {
         char meta[256];
         audio_any = false;
+        static const char kTrackFormat[] =
+            "TRACK:%d TYPE:%31s SUBTYPE:%31s FRAMES:%d PREGAP:%d PGTYPE:%31s PGSUB:%31s POSTGAP:%d";
         for (std::uint32_t i = 0;; ++i) {
             std::uint32_t len = 0, tag = 0;
             std::uint8_t flags = 0;
@@ -169,9 +187,10 @@ public:
             meta[std::min<std::uint32_t>(len, sizeof meta - 1)] = 0;
             int track = 0, frames = 0, pregap = 0, postgap = 0;
             char type[32] = {}, sub[32] = {}, pgtype[32] = {}, pgsub[32] = {};
-            if (std::sscanf(meta, CDROM_TRACK_METADATA2_FORMAT, &track, type, sub, &frames, &pregap,
+            if (std::sscanf(meta, kTrackFormat, &track, type, sub, &frames, &pregap,
                             pgtype, pgsub, &postgap) < 4)
                 return false;
+            if (frames < 0 || pregap < 0 || postgap < 0) return false;
             if (std::strcmp(type, "AUDIO") == 0) audio_any = true;
             out.emplace_back(std::uint32_t(frames), std::uint32_t(pregap));
         }
@@ -180,6 +199,7 @@ public:
 private:
     std::FILE* file_ = nullptr;
     chd_file* chd_ = nullptr;
+    bool valid_ = false;
     std::uint32_t unit_ = 2448, hunk_bytes_ = 0, per_hunk_ = 0, cached_ = 0xffffffffu;
     std::vector<std::uint8_t> hunk_;
 };
@@ -197,12 +217,12 @@ bool read_identity(Sectors& s, std::string& volume, std::string& serial) {
     for (std::uint32_t i = 0; i < sectors; ++i) {
         std::uint8_t dir[2048];
         if (!s.user(extent + i, dir)) return false;
-        for (std::size_t off = 0; off < 2048;) {
+        for (std::size_t off = 0; off + 34 <= 2048;) {
             const std::uint8_t len = dir[off];
-            if (len == 0 || off + len > 2048) break;
+            if (len < 34 || off + len > 2048) break;
             const std::uint8_t name_len = dir[off + 32];
-            const std::string name = upper(std::string(reinterpret_cast<char*>(dir + off + 33),
-                                                       std::min<std::size_t>(name_len, len - 33)));
+            if (name_len > len - 33) break;
+            const std::string name = upper(std::string(reinterpret_cast<char*>(dir + off + 33), name_len));
             if (name.rfind("SYSTEM.CNF", 0) == 0) {
                 std::uint8_t cnf[2048];
                 if (!s.user(le32(dir + off + 2), cnf)) return false;
@@ -294,12 +314,18 @@ std::vector<CueFile> parse_cue(const std::string& text) {
 
 // Find name next to the cue, ignoring case when the exact name is missing.
 fs::path resolve_beside(const fs::path& dir, const std::string& name) {
-    fs::path p = dir / fs::u8path(name);
+    fs::path p;
+    try {
+        p = dir / fs::u8path(name);
+    } catch (const std::exception&) {
+        return {};
+    }
     std::error_code ec;
     if (fs::exists(p, ec)) return p;
-    const std::string want = lower(fs::u8path(name).filename().string());
-    for (const auto& e : fs::directory_iterator(dir, ec))
-        if (lower(e.path().filename().string()) == want) return e.path();
+    const std::string want = lower(path_u8(fs::u8path(name).filename()));
+    std::error_code dir_ec;
+    for (const auto& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, dir_ec))
+        if (lower(path_u8(e.path().filename())) == want) return e.path();
     return {};
 }
 
@@ -369,21 +395,25 @@ bool identify_cue_text(const std::string& text, const fs::path& dir, DiscInfo& d
     // (Clock Tower II is one data track).
     if (starts.size() != 1 || starts[0].first != 0) exact = false;
     if (exact) d.fingerprint = toc_fingerprint(total, starts);
-    decide(d, files[0].tracks[0].sector == 2048, dir.filename().string() + " " + files[0].name);
+    decide(d, files[0].tracks[0].sector == 2048, path_u8(dir.filename()) + " " + files[0].name);
     return true;
 }
 
 // True when a .cue next to this image names it (the .cue is the one to list).
 bool claimed_by_cue(const fs::path& image) {
     std::error_code ec;
-    const std::string want = lower(image.filename().string());
-    for (const auto& e : fs::directory_iterator(image.parent_path(), ec)) {
+    const std::string want = lower(path_u8(image.filename()));
+    for (const auto& e : fs::directory_iterator(image.parent_path(), fs::directory_options::skip_permission_denied, ec)) {
         if (ext_of(e.path()) != ".cue") continue;
         std::ifstream f(e.path());
         std::stringstream ss;
         ss << f.rdbuf();
-        for (const CueFile& cf : parse_cue(ss.str()))
-            if (lower(fs::u8path(cf.name).filename().string()) == want) return true;
+        try {
+            for (const CueFile& cf : parse_cue(ss.str()))
+                if (lower(path_u8(fs::u8path(cf.name).filename())) == want) return true;
+        } catch (const std::exception&) {
+            continue;
+        }
     }
     return false;
 }
@@ -404,9 +434,9 @@ bool identify_zip(const fs::path& file, DiscInfo& d) {
         return nullptr;
     };
     auto find_base = [&](const std::string& base) -> const Entry* {
-        const std::string want = lower(fs::u8path(base).filename().string());
+        const std::string want = lower(path_u8(fs::u8path(base).filename()));
         for (const Entry& x : entries)
-            if (lower(fs::u8path(x.name).filename().string()) == want) return &x;
+            if (lower(path_u8(fs::u8path(x.name).filename())) == want) return &x;
         return nullptr;
     };
     bool any = false;
@@ -429,7 +459,7 @@ bool identify_zip(const fs::path& file, DiscInfo& d) {
             total = std::uint32_t(bin->size / std::uint64_t(sector));
             d.bytes = bin->size;
             if (exact) d.fingerprint = toc_fingerprint(total, {{0, files[0].tracks[0].audio}});
-            decide(d, sector == 2048, file.filename().string());
+            decide(d, sector == 2048, path_u8(file.filename()));
         } else {
             d.detail = "The .bin named in the zipped .cue is missing";
         }
@@ -437,7 +467,7 @@ bool identify_zip(const fs::path& file, DiscInfo& d) {
         any = true;
         d.zip_entry = chd->name;
         d.bytes = chd->size;
-        if (mentions_clock(file.filename().string()) || mentions_clock(chd->name)) {
+        if (mentions_clock(path_u8(file.filename())) || mentions_clock(chd->name)) {
             d.verdict = Verdict::UsaOtherDump;
             d.detail = "A .chd in a zip: checked after unpacking";
             d.serial.clear();
@@ -467,13 +497,13 @@ bool identify_zip(const fs::path& file, DiscInfo& d) {
                 if (s.ok()) read_identity(s, d.volume, d.serial);
                 d.fingerprint = toc_fingerprint(std::uint32_t(img->size / std::uint64_t(sector)), {{0, false}});
             }
-            decide(d, sector == 2048, file.filename().string());
+            decide(d, sector == 2048, path_u8(file.filename()));
             break;
         }
     }
     mz_zip_reader_end(&zip);
     if (!any) return false;
-    if (d.verdict == Verdict::Unreadable && !mentions_clock(file.filename().string()) &&
+    if (d.verdict == Verdict::Unreadable && !mentions_clock(path_u8(file.filename())) &&
         upper(d.serial) != kSerial)
         return false;
     return true;
@@ -498,49 +528,56 @@ bool identify(const fs::path& file, DiscInfo& d) {
     const std::uint64_t bytes = fs::file_size(file, ec);
     if (ec) return false;
     const std::string e = ext_of(file);
-    if (e == ".cue") {
-        if (bytes > 64 * 1024) return false;
-        d.container = Container::Cue;
-        std::ifstream f(file);
-        std::stringstream ss;
-        ss << f.rdbuf();
-        if (!identify_cue_text(ss.str(), file.parent_path(), d)) return false;
-    } else if (e == ".bin" || e == ".img" || e == ".iso") {
-        if (bytes < kMinBytes || claimed_by_cue(file)) return false;
-        d.container = Container::RawImage;
-        d.bytes = bytes;
-        const int sector = detect_raw_sector_size(file, bytes);
-        if (!sector) return false;
-        FileSectors s(file, sector);
-        if (s.ok()) read_identity(s, d.volume, d.serial);
-        d.fingerprint = toc_fingerprint(std::uint32_t(bytes / std::uint64_t(sector)), {{0, false}});
-        decide(d, sector == 2048, file.filename().string());
-    } else if (e == ".chd") {
-        if (bytes < kMinBytes / 4) return false;
-        d.container = Container::Chd;
-        d.bytes = bytes;
-        ChdSectors s(file);
-        if (!s.ok()) {
-            d.detail = "Could not open this .chd";
+    try {
+        if (e == ".cue") {
+            if (bytes > 64 * 1024) return false;
+            d.container = Container::Cue;
+            std::ifstream f(file);
+            std::stringstream ss;
+            ss << f.rdbuf();
+            if (!identify_cue_text(ss.str(), file.parent_path(), d)) return false;
+        } else if (e == ".bin" || e == ".img" || e == ".iso") {
+            if (bytes < kMinBytes || claimed_by_cue(file)) return false;
+            d.container = Container::RawImage;
+            d.bytes = bytes;
+            const int sector = detect_raw_sector_size(file, bytes);
+            if (!sector) return false;
+            FileSectors s(file, sector);
+            if (s.ok()) read_identity(s, d.volume, d.serial);
+            d.fingerprint = toc_fingerprint(std::uint32_t(bytes / std::uint64_t(sector)), {{0, false}});
+            decide(d, sector == 2048, path_u8(file.filename()));
+        } else if (e == ".chd") {
+            if (bytes < kMinBytes / 4) return false;
+            d.container = Container::Chd;
+            d.bytes = bytes;
+            ChdSectors s(file);
+            if (!s.ok()) {
+                d.detail = "Could not open this .chd";
+            } else {
+                read_identity(s, d.volume, d.serial);
+                std::vector<std::pair<std::uint32_t, std::uint32_t>> tracks;
+                bool audio = false;
+                if (s.tracks(tracks, audio) && tracks.size() == 1 && tracks[0].second == 0 && !audio)
+                    d.fingerprint = toc_fingerprint(tracks[0].first, {{0, false}});
+                decide(d, false, path_u8(file.filename()));
+            }
+        } else if (e == ".zip") {
+            if (bytes < kMinBytes / 4) return false;
+            d.container = Container::Zip;
+            if (!identify_zip(file, d)) return false;
+            d.bytes = bytes;
+            return true;
         } else {
-            read_identity(s, d.volume, d.serial);
-            std::vector<std::pair<std::uint32_t, std::uint32_t>> tracks;
-            bool audio = false;
-            if (s.tracks(tracks, audio) && tracks.size() == 1 && tracks[0].second == 0 && !audio)
-                d.fingerprint = toc_fingerprint(tracks[0].first, {{0, false}});
-            decide(d, false, file.filename().string());
+            return false;
         }
-    } else if (e == ".zip") {
-        if (bytes < kMinBytes / 4) return false;
-        d.container = Container::Zip;
-        if (!identify_zip(file, d)) return false;
-        d.bytes = bytes;
-        return true;
-    } else {
-        return false;
+    } catch (const std::exception&) {
+        // A malformed or unreadable image must not terminate the scanner.
+        d.verdict = Verdict::Unreadable;
+        d.detail = "Could not read this disc image";
+        return mentions_clock(path_u8(file));
     }
     // Show other games only when the name suggests Clock Tower.
-    if (d.verdict == Verdict::Unreadable && !mentions_clock(file.string())) return false;
+    if (d.verdict == Verdict::Unreadable && !mentions_clock(path_u8(file))) return false;
     return true;
 }
 
@@ -558,7 +595,7 @@ void sort_discs(std::vector<DiscInfo>& discs) {
     std::stable_sort(discs.begin(), discs.end(), [&](const DiscInfo& a, const DiscInfo& b) {
         if (rank(a) != rank(b)) return rank(a) < rank(b);
         if (cont(a) != cont(b)) return cont(a) < cont(b);
-        return a.path.filename().string() < b.path.filename().string();
+        return path_u8(a.path.filename()) < path_u8(b.path.filename());
     });
 }
 
@@ -574,7 +611,13 @@ void Scanner::start(std::vector<Root> roots) {
     cancel_ = false;
     folders_ = 0;
     running_ = true;
-    thread_ = std::thread([this, roots]() { run(roots); });
+    thread_ = std::thread([this, roots]() {
+        try {
+            run(roots);
+        } catch (const std::exception&) {
+            running_ = false;
+        }
+    });
 }
 
 void Scanner::stop() {
@@ -622,7 +665,7 @@ void Scanner::walk(const fs::path& dir, int depth) {
     std::vector<fs::path> subdirs;
     for (const auto& e : it) {
         if (cancel_) return;
-        const std::string name = e.path().filename().string();
+        const std::string name = path_u8(e.path().filename());
         if (name.empty() || name[0] == '.' || name[0] == '$') continue;
         std::error_code ec2;
         if (e.is_symlink(ec2)) continue;                    // no loops
@@ -648,6 +691,54 @@ void Scanner::walk(const fs::path& dir, int depth) {
 
 // ---- unpacking ------------------------------------------------------------------------
 
+// Keep a zip entry's relative folder layout, but never allow an absolute path,
+// a drive letter, or a ".." component to escape the destination folder.
+bool safe_zip_relpath(const std::string& raw, std::string& out) {
+    std::string normalized;
+    normalized.reserve(raw.size());
+    for (char c : raw) normalized += c == '\\' ? '/' : c;
+    if (normalized.empty() || normalized.front() == '/') return false;
+    std::string result;
+    std::size_t start = 0;
+    while (start <= normalized.size()) {
+        const std::size_t slash = normalized.find('/', start);
+        const std::size_t end = slash == std::string::npos ? normalized.size() : slash;
+        const std::string component = normalized.substr(start, end - start);
+        if (!component.empty() && component != ".") {
+            if (component == ".." || component.find(':') != std::string::npos ||
+                component.find('\0') != std::string::npos)
+                return false;
+            if (!result.empty()) result += '/';
+            result += component;
+        }
+        if (slash == std::string::npos) break;
+        start = end + 1;
+    }
+    if (result.empty()) return false;
+    out = result;
+    return true;
+}
+
+bool file_crc32(const fs::path& p, std::uint64_t size, std::uint32_t& out) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    std::vector<char> buf(1 << 20);
+    std::uint64_t total = 0;
+    std::uint32_t crc = MZ_CRC32_INIT;
+    for (;;) {
+        f.read(buf.data(), std::streamsize(buf.size()));
+        const std::streamsize got = f.gcount();
+        if (got <= 0) break;
+        total += std::uint64_t(got);
+        if (total > size) return false;
+        crc = std::uint32_t(mz_crc32(crc, reinterpret_cast<const unsigned char*>(buf.data()),
+                                     std::size_t(got)));
+    }
+    if (total != size) return false;
+    out = crc;
+    return true;
+}
+
 bool unpack_zip(const DiscInfo& zipd, const fs::path& dest_dir, std::atomic<std::uint64_t>& done,
                 std::atomic<std::uint64_t>& total, const std::atomic<bool>& cancel, fs::path& out_disc,
                 std::string& error) {
@@ -656,48 +747,79 @@ bool unpack_zip(const DiscInfo& zipd, const fs::path& dest_dir, std::atomic<std:
         error = "Could not open the zip";
         return false;
     }
-    struct Want { mz_uint index; std::string name; std::uint64_t size; };
+    struct Want { mz_uint index; std::string name; std::uint64_t size; std::uint32_t crc; };
     std::vector<Want> wants;
     const mz_uint n = mz_zip_reader_get_num_files(&zip);
     auto by_name = [&](const std::string& base) -> int {
-        const std::string want = lower(fs::u8path(base).filename().string());
+        const std::string want = lower(path_u8(fs::u8path(base).filename()));
         for (mz_uint i = 0; i < n; ++i) {
             mz_zip_archive_file_stat st;
             if (mz_zip_reader_file_stat(&zip, i, &st) && !st.m_is_directory &&
-                lower(fs::u8path(st.m_filename).filename().string()) == want)
+                lower(path_u8(fs::u8path(st.m_filename).filename())) == want)
                 return int(i);
         }
         return -1;
     };
     const int main_index = by_name(zipd.zip_entry);
     if (main_index < 0) { mz_zip_reader_end(&zip); error = "The disc is missing from the zip"; return false; }
-    auto add = [&](int i) {
-        mz_zip_archive_file_stat st;
-        mz_zip_reader_file_stat(&zip, mz_uint(i), &st);
-        wants.push_back({mz_uint(i), fs::u8path(st.m_filename).filename().u8string(), st.m_uncomp_size});
+    auto add = [&](int i) -> bool {
+        mz_zip_archive_file_stat st{};
+        if (i < 0 || !mz_zip_reader_file_stat(&zip, mz_uint(i), &st) || st.m_is_directory) return false;
+        std::string rel;
+        if (!safe_zip_relpath(st.m_filename, rel)) return false;
+        for (const Want& w : wants)
+            if (w.index == mz_uint(i) || w.name == rel) return true;   // cue repeats a file
+        wants.push_back({mz_uint(i), rel, st.m_uncomp_size, std::uint32_t(st.m_crc32)});
+        return true;
     };
-    add(main_index);
+    if (!add(main_index)) {
+        mz_zip_reader_end(&zip);
+        error = "The disc has an unsafe name in the zip";
+        return false;
+    }
     if (ext_of(fs::u8path(zipd.zip_entry)) == ".cue") {
         std::size_t len = 0;
         void* p = mz_zip_reader_extract_to_heap(&zip, mz_uint(main_index), &len, 0);
         const std::string text = p ? std::string(static_cast<char*>(p), len) : std::string();
         if (p) mz_free(p);
-        for (const CueFile& f : parse_cue(text)) {
-            const int i = by_name(f.name);
-            if (i < 0) { mz_zip_reader_end(&zip); error = "A track named in the .cue is missing"; return false; }
-            add(i);
+        try {
+            for (const CueFile& f : parse_cue(text)) {
+                const int i = by_name(f.name);
+                if (i < 0) { mz_zip_reader_end(&zip); error = "A track named in the .cue is missing"; return false; }
+                if (!add(i)) {
+                    mz_zip_reader_end(&zip);
+                    error = "A track has an unsafe name in the zip";
+                    return false;
+                }
+            }
+        } catch (const std::exception&) {
+            mz_zip_reader_end(&zip);
+            error = "The .cue in the zip has an invalid track name";
+            return false;
         }
     }
     std::uint64_t need = 0;
-    for (const Want& w : wants) need += w.size;
+    for (const Want& w : wants) {
+        if (w.size > std::numeric_limits<std::uint64_t>::max() - need) {
+            mz_zip_reader_end(&zip);
+            error = "The zip is too large to unpack";
+            return false;
+        }
+        need += w.size;
+    }
     total = need;
     done = 0;
     const fs::path out = dest_dir / zipd.path.stem();
     std::error_code ec;
-    bool already = true;                          // unpacked before: every file there at full size
+    bool already = true;                          // unpacked before: same size and CRC
     for (const Want& w : wants) {
         const fs::path f = out / fs::u8path(w.name);
-        if (!fs::is_regular_file(f, ec) || fs::file_size(f, ec) != w.size || ec) { already = false; break; }
+        std::uint32_t crc = 0;
+        if (!fs::is_regular_file(f, ec) || ec || fs::file_size(f, ec) != w.size || ec ||
+            !file_crc32(f, w.size, crc) || crc != w.crc) {
+            already = false;
+            break;
+        }
     }
     if (already) {
         mz_zip_reader_end(&zip);
@@ -713,40 +835,47 @@ bool unpack_zip(const DiscInfo& zipd, const fs::path& dest_dir, std::atomic<std:
         mz_zip_reader_end(&zip);
         std::error_code rc;
         for (const fs::path& w : written) fs::remove(w, rc);
-        if (!out_existed && fs::is_empty(out, rc)) fs::remove(out, rc);
+        if (!out_existed) fs::remove_all(out, rc);
         error = msg;
         return false;
     };
+    constexpr std::uint64_t kFreeMargin = 64ull << 20;
+    if (need > std::numeric_limits<std::uint64_t>::max() - kFreeMargin)
+        return fail("The zip is too large to unpack");
     const fs::space_info sp = fs::space(out, ec);
-    if (!ec && sp.available < need + (64u << 20))
+    if (!ec && sp.available < need + kFreeMargin)
         return fail("Not enough free space to unpack (" + std::to_string((need >> 20) + 64) + " MB needed)");
     std::vector<char> buf(1 << 20);
     for (const Want& w : wants) {
         const fs::path final_path = out / fs::u8path(w.name);
-        const fs::path part = final_path.string() + ".part";
+        if (!final_path.parent_path().empty()) fs::create_directories(final_path.parent_path(), ec);
+        fs::path part = final_path;
+        part += fs::path(".part");
         written.push_back(part);
         std::ofstream f(part, std::ios::binary | std::ios::trunc);
         mz_zip_reader_extract_iter_state* it = mz_zip_reader_extract_iter_new(&zip, w.index, 0);
         if (!f || !it) {
             if (it) mz_zip_reader_extract_iter_free(it);
             f.close();
-            return fail("Could not write to " + out.string());
+            return fail("Could not write to " + path_u8(out));
         }
         std::uint64_t got_all = 0;
+        bool too_big = false;
         for (;;) {
             if (cancel) break;
             const std::size_t got = mz_zip_reader_extract_iter_read(it, buf.data(), buf.size());
             if (got == 0) break;
+            if (got_all + got > w.size) { too_big = true; break; }
             f.write(buf.data(), std::streamsize(got));
             got_all += got;
             done += got;
         }
         const bool crc_ok = mz_zip_reader_extract_iter_free(it) != 0;
         f.close();
-        if (cancel || !crc_ok || got_all != w.size || !f)
+        if (cancel || too_big || !crc_ok || got_all != w.size || !f)
             return fail(cancel ? "Cancelled" : "The zip is damaged (" + w.name + ")");
         fs::rename(part, final_path, ec);
-        if (ec) return fail("Could not finish " + final_path.string());
+        if (ec) return fail("Could not finish " + path_u8(final_path));
         written.back() = final_path;
     }
     mz_zip_reader_end(&zip);

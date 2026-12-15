@@ -88,6 +88,7 @@ struct Options {
     std::vector<fs::path> search;
     bool default_search = true;
     bool list = false;
+    fs::path disc;
     fs::path game;
     std::vector<std::string> passthrough;
 };
@@ -195,7 +196,8 @@ private:
 
 std::vector<Scanner::Root> App::roots() const {
     std::vector<Scanner::Root> r;
-    if (!set_.disc.empty()) r.push_back({fs::u8path(set_.disc), 0});
+    if (!opt_.disc.empty()) r.push_back({opt_.disc, 0});
+    else if (!set_.disc.empty()) r.push_back({fs::u8path(set_.disc), 0});
     for (const fs::path& p : opt_.search) r.push_back({p, 3});
     if (!opt_.default_search) return r;
     r.push_back({exe_dir_, 2});
@@ -321,7 +323,13 @@ void App::start_unpack() {
     unpack_thread_ = std::thread([this, copy, dest]() {
         fs::path out;
         std::string err;
-        const bool ok = unpack_zip(copy, dest, unpack_done_, unpack_total_, unpack_cancel_, out, err);
+        bool ok = false;
+        try {
+            ok = unpack_zip(copy, dest, unpack_done_, unpack_total_, unpack_cancel_, out, err);
+        } catch (const std::exception&) {
+            ok = false;
+            err = "Could not unpack this zip";
+        }
         std::lock_guard<std::mutex> lock(unpack_mu_);
         unpack_ok_ = ok;
         unpack_out_ = out;
@@ -956,6 +964,7 @@ int App::list_only() {
     exe_dir_ = base ? fs::u8path(base) : fs::current_path();
     ini_ = exe_dir_ / "launcher.ini";
     set_.load(ini_);
+    if (!opt_.disc.empty()) set_.disc = opt_.disc.u8string();
     scan_.start(roots());
     while (scan_.running()) SDL_Delay(50);
     int best = 1;
@@ -976,6 +985,7 @@ int App::run() {
     exe_dir_ = base ? fs::u8path(base) : fs::current_path();
     ini_ = exe_dir_ / "launcher.ini";
     set_.load(ini_);
+    if (!opt_.disc.empty()) set_.disc = opt_.disc.u8string();
 
     if (!serif_.load(kCinzel, sizeof kCinzel) || !book_.load(kGaramond, sizeof kGaramond)) return 1;
     SDL_DisplayID disp = SDL_GetPrimaryDisplay();
@@ -1074,12 +1084,14 @@ int main(int argc, char** argv) {
             for (int j = i + 1; j < argc; ++j) o.passthrough.push_back(argv[j]);
             break;
         }
-        if (a == "--search" && i + 1 < argc) o.search.push_back(ct2::fs::u8path(argv[++i]));
+        if (a == "--disc" && i + 1 < argc) o.disc = ct2::fs::u8path(argv[++i]);
+        else if (a == "--search" && i + 1 < argc) o.search.push_back(ct2::fs::u8path(argv[++i]));
         else if (a == "--no-default-search") o.default_search = false;
         else if (a == "--list") o.list = true;
         else if (a == "--game" && i + 1 < argc) o.game = ct2::fs::u8path(argv[++i]);
         else if (a == "--help" || a == "-h") {
             std::printf("Clock Tower II PC launcher\n"
+                        "  --disc PATH           preselect this disc image (cue/bin, chd, iso)\n"
                         "  --search DIR          also look in DIR (repeatable)\n"
                         "  --no-default-search   only look where --search says\n"
                         "  --list                print the discs found and exit\n"

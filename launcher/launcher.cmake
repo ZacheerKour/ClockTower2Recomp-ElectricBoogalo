@@ -31,6 +31,10 @@ add_executable(ct2-launcher
 target_include_directories(ct2-launcher PRIVATE "${_ct2_gen}" "${_ct2_dir}/third_party")
 target_compile_definitions(ct2-launcher PRIVATE "CT2_GAME_EXE=\"${_ct2_game}\"")
 target_link_libraries(ct2-launcher PRIVATE ct2_launcher_miniz chdr-static SDL3::SDL3)
+if(MINGW)
+    # Match the game runtime: import only Windows system DLLs (no libc++/libunwind).
+    target_link_options(ct2-launcher PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
 set_target_properties(ct2-launcher PROPERTIES
     OUTPUT_NAME "ClockTower2"
     CXX_STANDARD 17

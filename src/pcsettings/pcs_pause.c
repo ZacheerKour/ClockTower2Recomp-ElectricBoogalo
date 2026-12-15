@@ -335,7 +335,7 @@ static void close_pages(struct CPUState *cpu, uint32_t ra) {
     s_page_win = 0;
     pcs_ui_close();
     if (menu) {
-        wr32(menu + W_FLAGS, s_menu_flags & ~3u);
+        wr32(menu + W_FLAGS, s_menu_flags);
         menu_clamp(menu);
         /* Back on the PC Settings row. */
         pointer_set(cpu, ra, rds16(menu + W_X) + rds16(menu + W_W) / 2,
@@ -579,7 +579,7 @@ static int frame_hook(struct CPUState *cpu, uint32_t address) {
             /* Our window went away under us (a state was loaded). */
             s_page_win = 0;
             pcs_ui_close();
-            wr32(win + W_FLAGS, rd32(win + W_FLAGS) & ~3u);
+            wr32(win + W_FLAGS, s_menu_flags);
             return 0;
         }
         pages_frame(cpu, ra);

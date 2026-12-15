@@ -13,6 +13,27 @@ Status: early development. The game boots, plays its movies, reaches the title
 screen, its menus and gameplay. Work in progress: an in-game **PC Settings**
 menu drawn with the game's own menus and fonts.
 
+## Quick start (Windows)
+
+1. Install [Git for Windows](https://git-scm.com/downloads/win) and clone the repository with its submodules:
+
+   ```powershell
+   git clone --recurse-submodules https://github.com/ZacheerKour/ClockTower2Recomp-ElectricBoogalo
+   ```
+
+2. Open the cloned folder and double-click **`Play.cmd`** (or run `.\Play.cmd` from a terminal).
+   - On the first run it asks for your own disc: a `.7z` or `.zip` containing a `.cue`/`.bin`, or a
+     `.cue`/`.bin`, `.chd` or `.iso`/`.img` directly. You can also drag a file onto `Play.cmd`, or use
+     `.\Play.cmd -Disc "C:\path\to\disc.7z"`.
+   - Archives are unpacked once into the ignored `disc\` folder. If the pinned build toolchain is not
+     already cached, it downloads it to `%LOCALAPPDATA%\ClockTower2Recomp` (about 200 MB, one time).
+   - It then builds the port once and opens the Clock Tower II launcher with your disc selected. Press
+     **PLAY**.
+   - Later runs skip the build and open the launcher straight away. Use `.\Play.cmd -Rebuild` to force a
+     rebuild, or `.\Play.cmd -NoLaunch` to only prepare the build.
+
+The repository still contains no game data or BIOS; you supply your own disc.
+
 ## Building (Linux)
 
 ```sh

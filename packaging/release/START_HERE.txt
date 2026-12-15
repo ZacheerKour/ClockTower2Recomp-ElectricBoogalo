@@ -1,11 +1,17 @@
 Clock Tower II - The Struggle Within @VERSION@
 
-Launch Clock_Tower_II_-_The_Struggle_Within on Windows, or the AppImage on Linux, and choose your
-legally owned Clock Tower II - The Struggle Within disc when prompted. No game disc or retail BIOS
-image is included. OpenBIOS is bundled.
+Launch ClockTower2 on Windows (or the AppImage on Linux). The PC launcher finds
+your copy of Clock Tower II - The Struggle Within (SLUS-00695), lets you choose
+it, and starts the game. No game disc or retail BIOS image is included.
+OpenBIOS is bundled.
 
-Use the launcher to configure controls and mods. Internal Resolution starts
-at 4x on a fresh profile; its 1x through 32x choices remain subject to your
-GPU's texture and memory limits. Existing saved choices remain yours.
+The launcher looks in the game's disc folder, the folder you last played from,
+Downloads, Desktop, Documents and common game/emulator folders in your home
+folder. Use CHANGE DISC, BROWSE, or drag your .cue/.bin, .chd, .zip or .iso onto
+the window to pick another file. A .zip is unpacked once into the game's disc
+folder; your archive is left unchanged.
 
-Keep your native memory cards and settings when updating the application.
+PC Settings are in the game's own Options and Pause menus (Display, Graphics,
+Performance, Audio, Controls, Buttons and Keys, System). Your PC settings,
+keybinds and memory cards are stored next to the game executable. Keep them
+when updating the application.

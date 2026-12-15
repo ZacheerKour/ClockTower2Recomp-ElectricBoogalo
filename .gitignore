@@ -1,6 +1,7 @@
 build/
 disc/
 saves/
+toolchain/
 *.mcr
 __pycache__/
 *.pyc

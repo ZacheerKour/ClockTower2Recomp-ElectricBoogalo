@@ -140,7 +140,6 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* RENDERER */          CHOICE(kRendererCaps, kRendererText, 0, 1, nullptr),
     /* RENDER_THREAD */     TOGGLE(1, 1, nullptr),   /* game.toml [video] render_thread = true */
     /* PRESENT_THREAD */    TOGGLE(0, 1, nullptr),
-    /* AUTO_RES */          TOGGLE(0, 1, "video.dynamic_resolution"),
     /* SUPERSAMPLE */       SLIDER(1, 4, 1, 1, 1, "video.supersample"),
     /* FAST_BOOT */         TOGGLE(0, 1, "video.fast_boot"),
     /* VOLUME */            SLIDER(0, 100, 5, 100, 0, nullptr),
@@ -577,25 +576,40 @@ int pcs_settings_validate(int caps, char* out, int cap) {
     return bad;
 }
 
-void pcs_settings_init(void) {
-    if (g_inited) return;
-    g_inited = true;
-    const UserSettings s = load();
-    for (int i = 0; i < PCS_S_COUNT; ++i) g_value[i] = g_boot[i] = read_saved(i, s);
-    /* Live values the session actually runs with. */
-    psx_video_current(&g_video);
-    for (int i = 0; i < 3; ++i) if (kVsyncValues[i] == g_video.vsync) g_value[PCS_S_VSYNC] = i;
-    g_value[PCS_S_SCREEN_MODE] = std::clamp(g_video.fullscreen, 0, 2);
-    {
-        const int idx = video_resolution_index(g_video.internal_resolution);
-        if (idx >= 0) g_value[PCS_S_RESOLUTION] = idx;
-    }
+/* Read back the session's live state. Runtime hotkeys (Alt+Enter, F6) can
+ * change these outside the menu, so stale copies must never be sent back to
+ * video_apply. Restart-only fields are left alone: g_video carries the
+ * player's saved choices for those until the next start. */
+static void refresh_live_values(void) {
+    PsxHostVideoSettings cur{};
+    psx_video_current(&cur);
+    g_video.fullscreen = cur.fullscreen;
+    g_video.vsync = cur.vsync;
+    g_video.internal_resolution = cur.internal_resolution;
+    g_value[PCS_S_SCREEN_MODE] = std::clamp(cur.fullscreen, 0, 2);
+    for (int i = 0; i < 3; ++i)
+        if (kVsyncValues[i] == cur.vsync) { g_value[PCS_S_VSYNC] = i; break; }
+    const int idx = video_resolution_index(cur.internal_resolution);
+    if (idx >= 0) g_value[PCS_S_RESOLUTION] = idx;
     g_value[PCS_S_VOLUME] = host_volume_get();
     float strength = 0.f;
     g_value[PCS_S_SCANLINES] = psx_video_get_scanlines(&strength) ? 1 : 0;
     g_value[PCS_S_SCANLINE_STRENGTH] = std::clamp(int(std::lround(strength * 100.f)), 0, 100);
+    if (g_value[PCS_S_SCREEN_MODE] == 0) {
+        const int size = window_size_now();
+        if (size >= 0) g_value[PCS_S_WINDOW_SIZE] = size;
+    }
     for (int i = 0; i < PCS_S_COUNT; ++i)
         if (!kSpecs[i].restart) g_boot[i] = g_value[i];
+}
+
+void pcs_settings_init(void) {
+    if (g_inited) return;
+    g_inited = true;
+    const UserSettings s = load();
+    psx_video_current(&g_video);
+    for (int i = 0; i < PCS_S_COUNT; ++i) g_value[i] = g_boot[i] = read_saved(i, s);
+    refresh_live_values();
     g_boot_auto_res = g_value[PCS_S_RESOLUTION] == 7;
 }
 
@@ -619,12 +633,11 @@ int pcs_setting_info(int id, PcsValueInfo* out) {
     return 1;
 }
 
-/* Pages opening: read back what can change outside the menu (the player
- * can resize the window, the runtime picks a first size that fits). */
+/* Pages opening: read back live state that can change outside the menu
+ * (window resizing, fullscreen/scanline hotkeys, runtime-picked size). */
 void pcs_settings_sync_live(void) {
     if (!g_inited) return;
-    const int size = window_size_now();
-    if (size >= 0 && g_value[PCS_S_SCREEN_MODE] == 0) g_value[PCS_S_WINDOW_SIZE] = size;
+    refresh_live_values();
 }
 
 int pcs_setting_get(int id) { return id >= 0 && id < PCS_S_COUNT ? g_value[id] : 0; }
@@ -639,7 +652,7 @@ int pcs_setting_enabled(int id) {
     case PCS_S_ANISOTROPY: return g_value[PCS_S_MIPMAPS] != 0;
     case PCS_S_RENDER_THREAD: return renderer_is_gl();
     case PCS_S_PRESENT_THREAD: return renderer_is_gl() && g_value[PCS_S_RENDER_THREAD];
-    case PCS_S_SUPERSAMPLE: return g_value[PCS_S_AUTO_RES] != 0 || g_value[PCS_S_RESOLUTION] == 7;
+    case PCS_S_SUPERSAMPLE: return g_value[PCS_S_RESOLUTION] == 7;
     }
     (void)h;
     return 1;
@@ -653,7 +666,7 @@ const char* pcs_setting_disabled_reason(int id, int caps) {
     case PCS_S_ANISOTROPY: return caps ? "TURN ON MIPMAPS" : "Turn on Mipmaps first.";
     case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
     case PCS_S_PRESENT_THREAD: return caps ? "NEEDS RENDER THREAD" : "Turn on Render Thread first.";
-    case PCS_S_SUPERSAMPLE: return caps ? "NEEDS AUTO SCALE" : "Needs Automatic Scale.";
+    case PCS_S_SUPERSAMPLE: return caps ? "NEEDS AUTOMATIC SCALE" : "Needs Automatic scale.";
     }
     return nullptr;
 }
@@ -667,7 +680,7 @@ int pcs_any_restart_pending(void) {
     return g_bindings_reload && !host();
 }
 
-/* Apply a value: save it, then make it live where the runtime can. */
+/* Apply a value: save it first, then make it live where the runtime can. */
 int pcs_setting_set(int id, int value) {
     if (id < 0 || id >= PCS_S_COUNT) return PCS_SET_REFUSED;
     PcsValueInfo info;
@@ -675,6 +688,14 @@ int pcs_setting_set(int id, int value) {
     if (info.kind == PCS_V_SLIDER) value = std::clamp(value, info.minimum, info.maximum);
     else if (value < 0 || value >= info.count) return PCS_SET_REFUSED;
     if (!pcs_setting_enabled(id)) return PCS_SET_REFUSED;
+
+    /* Persist before touching live state; a parse error or read-only file
+     * must leave both the running session and the menu untouched. */
+    UserSettings s = load();
+    if (s.parse_error) return PCS_SET_REFUSED;
+    write_saved(id, value, s);
+    if (!save(s)) return PCS_SET_REFUSED;
+
     const PsxMenuHost* h = host();
     bool live = !kSpecs[id].restart;
     switch (id) {
@@ -713,15 +734,14 @@ int pcs_setting_set(int id, int value) {
         g_pending[id] = value != g_boot[id];
     }
     if (id == PCS_S_RESOLUTION) g_pending[id] = value == 7 && !g_boot_auto_res;
-    UserSettings s = load();
-    write_saved(id, value, s);
-    if (!save(s)) return PCS_SET_REFUSED;
     if (id == PCS_S_VOLUME) host_volume_set(value);
     return g_pending[id] ? PCS_SET_RESTART : PCS_SET_LIVE;
 }
 
 void pcs_settings_reset(const int* ids, int count) {
     UserSettings s = load();
+    if (s.parse_error) return;
+    std::vector<int> restart_resets;
     for (int i = 0; i < count; ++i) {
         const int id = ids[i];
         if (id < 0 || id >= PCS_S_COUNT) continue;
@@ -734,21 +754,28 @@ void pcs_settings_reset(const int* ids, int count) {
                 if (pcs_setting_enabled(id)) {
                     (void)pcs_setting_set(id, def);
                 } else {
-                    g_value[id] = def;
                     UserSettings t = load();
-                    write_saved(id, -1, t);
-                    (void)save(t);
-                    if (id == PCS_S_SCANLINE_STRENGTH) g_scanlines_post = true;
+                    if (!t.parse_error) {
+                        write_saved(id, -1, t);
+                        if (save(t)) {
+                            g_value[id] = def;
+                            if (id == PCS_S_SCANLINE_STRENGTH) g_scanlines_post = true;
+                        }
+                    }
                 }
             }
             s = load();
             continue;
         }
         write_saved(id, -1, s);
-        g_value[id] = spec_default(id);
-        g_pending[id] = g_value[id] != g_boot[id];
+        restart_resets.push_back(id);
     }
-    (void)save(s);
+    if (!restart_resets.empty() && save(s)) {
+        for (int id : restart_resets) {
+            g_value[id] = spec_default(id);
+            g_pending[id] = g_value[id] != g_boot[id];
+        }
+    }
 }
 
 /* ---- bindings ------------------------------------------------------------------------ */

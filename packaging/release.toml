@@ -25,11 +25,17 @@ ship = false
 start_here = "packaging/release/START_HERE.txt"
 files = ["README.md"]
 
+[[hooks.post_stage]]
+command = ["{python}", "tools/stage_launcher.py", "{build_dir}", "{stage}", "{platform}"]
+platforms = ["windows", "linux"]
+
 [linux]
 desktop_file = "packaging/linux/Clock_Tower_II_-_The_Struggle_Within.desktop"
 icon = "psxrecomp/assets/psxrecomp.png"
 payload_dir = "Clock_Tower_II_-_The_Struggle_Within"
 env_prefix = "PSX_CLOCK_TOWER_II___THE_STRUGGLE_WITHIN"
+app_run = "packaging/linux/AppRun.in"
+start_here = "packaging/release/START_HERE-linux.txt"
 
 [diagnostics]
 game_id = "SLUS-00695"

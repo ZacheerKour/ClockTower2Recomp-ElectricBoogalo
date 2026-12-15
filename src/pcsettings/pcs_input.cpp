@@ -348,7 +348,10 @@ int handle_event(const SDL_Event* ev) {
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         std::memset(g_key_down, 0, sizeof g_key_down);
         g_pad_buttons_down = g_mouse_buttons_down = 0;
+        g_stick_x = g_stick_y = 0;
         g_repeat_dir = PCS_IN_NONE;
+        g_q_head = g_q_tail = 0;
+        if (g_cap_kind >= 0) capture_done(-1);
         return 0;
     }
     return 0;
@@ -414,6 +417,7 @@ int pcs_input_next(void) {
 void pcs_input_flush(void) { g_q_head = g_q_tail = 0; }
 
 void pcs_input_tick(void) {
+    sync_cursor();
     /* Without an attached provider (Vulkan, software renderer) take the
      * events and the input capture directly. */
     if (!g_attached && !g_sink_direct) {

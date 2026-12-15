@@ -1,0 +1,14 @@
+@APP_NAME@ - @VERSION@ - Linux x86_64 AppImage
+
+Make the AppImage executable, then run it:
+  chmod +x @ARTIFACT@
+  ./@ARTIFACT@
+(or allow executing it as a program in its file properties and open it).
+The PC launcher finds your original Clock Tower II - The Struggle Within
+(SLUS-00695) disc and starts the game. No game disc or retail BIOS image is
+included; OpenBIOS is bundled.
+
+Settings, memory cards and PC Settings keybinds are kept outside the AppImage
+in ~/.local/share/@ARTIFACT_NAME@ (or $XDG_DATA_HOME/@ARTIFACT_NAME@); set
+@ENV_PREFIX@_DATA_DIR to use another folder. Replacing the AppImage with a newer
+version keeps them.
