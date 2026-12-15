@@ -41,6 +41,7 @@ Reverse-engineering notes: [docs/OPTIONS_MENU_RE.md](docs/OPTIONS_MENU_RE.md).
 
 Clock Tower is a trademark of its owners. This project is not affiliated with or
 endorsed by them or by Sony. It is free, non-commercial and for people who own the
-game. PSXRecomp is licensed under the PolyForm Noncommercial License 1.0.0 with
+game. Our own code in this repository is MIT licensed (see `LICENSE`).
+PSXRecomp is licensed under the PolyForm Noncommercial License 1.0.0 with
 additional free-access permissions (see `psxrecomp/LICENSE` and
 `psxrecomp/PERMISSIONS.md`).
