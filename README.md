@@ -21,16 +21,17 @@ menu drawn with the game's own menus and fonts.
    git clone --recurse-submodules https://github.com/ZacheerKour/ClockTower2Recomp-ElectricBoogalo
    ```
 
-2. Open the cloned folder and double-click **`Play.cmd`** (or run `.\Play.cmd` from a terminal).
+2. Open the cloned folder and double-click **`Play.exe`** (or run `.\Play.exe` from a terminal).
    - On the first run it asks for your own disc: a `.7z` or `.zip` containing a `.cue`/`.bin`, or a
-     `.cue`/`.bin`, `.chd` or `.iso`/`.img` directly. You can also drag a file onto `Play.cmd`, or use
-     `.\Play.cmd -Disc "C:\path\to\disc.7z"`.
+     `.cue`/`.bin`, `.chd` or `.iso`/`.img` directly. You can also drag a disc file onto **`Play.exe`**,
+     or use `.\Play.exe -Disc "C:\path\to\disc.7z"`.
    - Archives are unpacked once into the ignored `disc\` folder. If the pinned build toolchain is not
      already cached, it downloads it to `%LOCALAPPDATA%\ClockTower2Recomp` (about 200 MB, one time).
    - It then builds the port once and opens the Clock Tower II launcher with your disc selected. Press
      **PLAY**.
-   - Later runs skip the build and open the launcher straight away. Use `.\Play.cmd -Rebuild` to force a
-     rebuild, or `.\Play.cmd -NoLaunch` to only prepare the build.
+   - Later runs skip the build and open the launcher straight away. Use `.\Play.exe -Rebuild` to force a
+     rebuild, or `.\Play.exe -NoLaunch` to only prepare the build. `Play.cmd` runs the same starter if
+     you prefer a script; its source is in `tools/quick_start.ps1`.
 
 The repository still contains no game data or BIOS; you supply your own disc.
 
