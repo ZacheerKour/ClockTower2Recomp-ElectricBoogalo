@@ -1,0 +1,23 @@
+format_version = 5
+id = "ct2.pc-settings"
+version = "1.0.0"
+name = "PC Settings"
+author = "ClockTower2Recomp contributors"
+description = "Adds PC SETTINGS to the game's own Options menu: display, graphics, performance, audio, controls, button and key bindings, and system settings, saved in the port's settings files."
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SLUS-00695"
+
+[[feature]]
+id = "pc-settings"
+name = "PC Settings"
+description = "PC SETTINGS inside the game's Options menu."
+group = "Port"
+default_enabled = true
+hidden = true
+
+[[plugin]]
+feature = "pc-settings"
+id = "ct2.pc-settings"

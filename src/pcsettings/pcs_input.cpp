@@ -1,0 +1,436 @@
+// pcs_input.cpp -- host input for PC Settings.
+//
+// While a PC Settings page is open, the game's own input reads as released
+// (the runtime's UI capture) and the pages are driven straight from SDL
+// events: keyboard (arrows, Enter, Esc and the player's own bound keys),
+// gamepad (D-pad, left stick, south = select, east = back, shoulders = page)
+// and mouse (hover selects, left click confirms, right click goes back,
+// wheel scrolls). Because the game sees nothing while a page is open, a press
+// that rebinds a button can never also move or close the game's menu. After
+// the pages close, the game stays blocked until every key and button that was
+// held is released, so the press that closed the pages does not reach the
+// game's Options screen as a fresh press.
+//
+// This file is also the title's in-game menu provider (psx_menu_host.h): it
+// draws nothing (the game draws the pages), but it receives the runtime's
+// host services (live video, session rows, binding reload, restart/quit) and
+// every SDL event first. Where the runtime attaches no provider (Vulkan,
+// software renderer) the same sink is registered directly.
+#include "pcs.h"
+
+#include "gpu.h"
+#include "guncon_map.h"
+#include "host_overlay.h"
+#include "psx_keybinds.h"
+#include "psx_menu_host.h"
+#include "psx_sdl.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace {
+
+const PsxMenuHost* g_host = nullptr;
+bool g_attached = false;
+bool g_sink_direct = false;
+
+bool g_open = false;
+bool g_guard = false;           /* closed, waiting for every press to be released */
+int g_device = PCS_DEV_KEYBOARD;
+int g_pad_style = PCS_PAD_XBOX;
+
+int g_queue[32];
+int g_q_head = 0, g_q_tail = 0;
+
+/* Held state (for the release guard and repeats). */
+bool g_key_down[SDL_SCANCODE_COUNT];
+int g_pad_buttons_down = 0;
+int g_mouse_buttons_down = 0;
+int g_repeat_dir = PCS_IN_NONE;
+int g_repeat_frames = 0;
+int g_stick_x = 0, g_stick_y = 0;   /* -1/0/+1 with hysteresis */
+
+/* Pointer in game-screen pixels. */
+int g_px = -1, g_py = -1;
+bool g_pointer_valid = false, g_pointer_moved = false;
+float g_last_mx = -1e9f, g_last_my = -1e9f;
+int g_click = 0, g_click_age = 0;
+
+/* Rebind capture. */
+int g_cap_kind = -1, g_cap_bind = -1;
+int g_cap_result = 0;
+Uint64 g_cap_deadline = 0;
+
+void push(int action) {
+    const int next = (g_q_tail + 1) % 32;
+    if (next == g_q_head) return;
+    g_queue[g_q_tail] = action;
+    g_q_tail = next;
+}
+
+bool bound(SDL_Scancode sc, int button) {
+    return sc != SDL_SCANCODE_UNKNOWN && psx_keybinds_get_button(1, button) == sc;
+}
+
+int key_action(SDL_Scancode sc) {
+    switch (sc) {
+    case SDL_SCANCODE_UP: return PCS_IN_UP;
+    case SDL_SCANCODE_DOWN: return PCS_IN_DOWN;
+    case SDL_SCANCODE_LEFT: return PCS_IN_LEFT;
+    case SDL_SCANCODE_RIGHT: return PCS_IN_RIGHT;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
+        return PCS_IN_CONFIRM;
+    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: return PCS_IN_BACK;
+    case SDL_SCANCODE_PAGEUP: return PCS_IN_PAGE_UP;
+    case SDL_SCANCODE_PAGEDOWN: return PCS_IN_PAGE_DOWN;
+    default: break;
+    }
+    /* The player's own keyboard binds work too. */
+    if (bound(sc, PSX_KB_UP)) return PCS_IN_UP;
+    if (bound(sc, PSX_KB_DOWN)) return PCS_IN_DOWN;
+    if (bound(sc, PSX_KB_LEFT)) return PCS_IN_LEFT;
+    if (bound(sc, PSX_KB_RIGHT)) return PCS_IN_RIGHT;
+    if (bound(sc, PSX_KB_CROSS) || bound(sc, PSX_KB_START)) return PCS_IN_CONFIRM;
+    if (bound(sc, PSX_KB_CIRCLE) || bound(sc, PSX_KB_SQUARE)) return PCS_IN_BACK;
+    if (bound(sc, PSX_KB_L1)) return PCS_IN_PAGE_UP;
+    if (bound(sc, PSX_KB_R1)) return PCS_IN_PAGE_DOWN;
+    return PCS_IN_NONE;
+}
+
+int pad_action(int button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return PCS_IN_UP;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return PCS_IN_DOWN;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return PCS_IN_LEFT;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return PCS_IN_RIGHT;
+    case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: return PCS_IN_CONFIRM;
+    case SDL_GAMEPAD_BUTTON_EAST: return PCS_IN_BACK;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return PCS_IN_PAGE_UP;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return PCS_IN_PAGE_DOWN;
+    }
+    return PCS_IN_NONE;
+}
+
+bool is_direction(int a) {
+    return a == PCS_IN_UP || a == PCS_IN_DOWN || a == PCS_IN_LEFT || a == PCS_IN_RIGHT;
+}
+
+const char* pad_button_token(int button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return "a";
+    case SDL_GAMEPAD_BUTTON_EAST: return "b";
+    case SDL_GAMEPAD_BUTTON_WEST: return "x";
+    case SDL_GAMEPAD_BUTTON_NORTH: return "y";
+    case SDL_GAMEPAD_BUTTON_BACK: return "back";
+    case SDL_GAMEPAD_BUTTON_START: return "start";
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "leftstick";
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "rightstick";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "leftshoulder";
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "rightshoulder";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "dpup";
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "dpdown";
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "dpleft";
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "dpright";
+    }
+    return nullptr;
+}
+
+void note_pad_style(SDL_JoystickID which) {
+    switch (SDL_GetGamepadTypeForID(which)) {
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5:
+        g_pad_style = PCS_PAD_PLAYSTATION; break;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        g_pad_style = PCS_PAD_NINTENDO; break;
+    default: g_pad_style = PCS_PAD_XBOX; break;
+    }
+}
+
+void capture_done(int result) {
+    g_cap_result = result;
+    g_cap_kind = -1;
+    g_repeat_dir = PCS_IN_NONE;
+}
+
+/* Window point -> game-screen pixel (the runtime letterboxes the picture to
+ * 4:3 inside the window). */
+void update_pointer(SDL_WindowID id, float mx, float my) {
+    SDL_Window* win = SDL_GetWindowFromID(id);
+    int w = 0, h = 0;
+    if (!win || !SDL_GetWindowSize(win, &w, &h) || w <= 0 || h <= 0) return;
+    int rx, ry, rw, rh;
+    guncon_letterbox(w, h, 4, 3, &rx, &ry, &rw, &rh);
+    GpuDisplayInfo info;
+    gpu_get_display_info(&info);
+    const int dw = info.width ? int(info.width) : 320, dh = info.height ? int(info.height) : 240;
+    const float fx = (mx - float(rx)) / float(rw), fy = (my - float(ry)) / float(rh);
+    g_pointer_valid = fx >= 0.f && fx < 1.f && fy >= 0.f && fy < 1.f;
+    g_px = int(fx * float(dw));
+    g_py = int(fy * float(dh));
+    if (std::fabs(mx - g_last_mx) + std::fabs(my - g_last_my) >= 2.f) {
+        g_pointer_moved = true;
+        g_last_mx = mx;
+        g_last_my = my;
+    }
+}
+
+/* Returns 1 when the event is consumed. */
+int handle_event(const SDL_Event* ev) {
+    switch (ev->type) {
+    case SDL_EVENT_KEY_DOWN: {
+        const SDL_Scancode sc = ev->key.scancode;
+        if (sc < SDL_SCANCODE_COUNT) g_key_down[sc] = true;
+        if (ev->key.repeat) return g_open || g_guard;
+        g_device = PCS_DEV_KEYBOARD;
+        if (g_cap_kind >= 0) {
+            if (sc == SDL_SCANCODE_ESCAPE) capture_done(-1);
+            else if (g_cap_kind == 0) capture_done(pcs_binding_set_key(g_cap_bind, sc) ? 1 : -1);
+            return 1;
+        }
+        if (!g_open) return g_guard;
+        const int a = key_action(sc);
+        if (a != PCS_IN_NONE) {
+            push(a);
+            if (is_direction(a)) { g_repeat_dir = a; g_repeat_frames = 0; }
+        }
+        return 1;
+    }
+    case SDL_EVENT_KEY_UP: {
+        const SDL_Scancode sc = ev->key.scancode;
+        if (sc < SDL_SCANCODE_COUNT) g_key_down[sc] = false;
+        if (g_repeat_dir != PCS_IN_NONE && key_action(sc) == g_repeat_dir) g_repeat_dir = PCS_IN_NONE;
+        return g_open || g_guard;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+        ++g_pad_buttons_down;
+        g_device = PCS_DEV_GAMEPAD;
+        note_pad_style(ev->gbutton.which);
+        if (g_cap_kind >= 0) {
+            const char* token = pad_button_token(ev->gbutton.button);
+            if (g_cap_kind == 1 && token)
+                capture_done(pcs_binding_set_pad(g_cap_bind, token) ? 1 : -1);
+            else if (g_cap_kind == 0)
+                capture_done(-1);
+            return 1;
+        }
+        if (!g_open) return 0;
+        const int a = pad_action(ev->gbutton.button);
+        if (a != PCS_IN_NONE) {
+            push(a);
+            if (is_direction(a)) { g_repeat_dir = a; g_repeat_frames = 0; }
+        }
+        return 1;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (g_pad_buttons_down > 0) --g_pad_buttons_down;
+        if (g_repeat_dir != PCS_IN_NONE && pad_action(ev->gbutton.button) == g_repeat_dir)
+            g_repeat_dir = PCS_IN_NONE;
+        return g_open || g_guard;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+        const int axis = ev->gaxis.axis, v = ev->gaxis.value;
+        if (g_cap_kind == 1) {
+            const char* token = nullptr;
+            if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER && v > 20000) token = "lefttrigger";
+            else if (axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER && v > 20000) token = "righttrigger";
+            else if (std::abs(v) > 24000) {
+                static const char* const names[4][2] = {
+                    {"leftx-", "leftx+"}, {"lefty-", "lefty+"}, {"rightx-", "rightx+"}, {"righty-", "righty+"}};
+                if (axis <= SDL_GAMEPAD_AXIS_RIGHTY) token = names[axis][v > 0];
+            }
+            if (token) {
+                g_device = PCS_DEV_GAMEPAD;
+                capture_done(pcs_binding_set_pad(g_cap_bind, token) ? 1 : -1);
+            }
+            return 1;
+        }
+        if (axis != SDL_GAMEPAD_AXIS_LEFTX && axis != SDL_GAMEPAD_AXIS_LEFTY) return g_open;
+        int& state = axis == SDL_GAMEPAD_AXIS_LEFTX ? g_stick_x : g_stick_y;
+        int next = state;
+        if (v > 16000) next = 1;
+        else if (v < -16000) next = -1;
+        else if (std::abs(v) < 8000) next = 0;
+        if (next != state) {
+            state = next;
+            g_device = PCS_DEV_GAMEPAD;
+            if (next != 0 && g_open && g_cap_kind < 0) {
+                const int a = axis == SDL_GAMEPAD_AXIS_LEFTX ? (next < 0 ? PCS_IN_LEFT : PCS_IN_RIGHT)
+                                                             : (next < 0 ? PCS_IN_UP : PCS_IN_DOWN);
+                push(a);
+                g_repeat_dir = a;
+                g_repeat_frames = 0;
+            } else if (next == 0) {
+                g_repeat_dir = PCS_IN_NONE;
+            }
+        }
+        return g_open;
+    }
+    case SDL_EVENT_MOUSE_MOTION:
+        update_pointer(ev->motion.windowID, ev->motion.x, ev->motion.y);
+        if (g_pointer_moved) g_device = PCS_DEV_MOUSE;
+        return g_open;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+        ++g_mouse_buttons_down;
+        update_pointer(ev->button.windowID, ev->button.x, ev->button.y);
+        g_device = PCS_DEV_MOUSE;
+        const int b = ev->button.button;
+        if (g_cap_kind >= 0) {
+            if (b == SDL_BUTTON_RIGHT) capture_done(-1);
+            return 1;
+        }
+        if (g_open) {
+            if (b == SDL_BUTTON_LEFT) push(PCS_IN_CLICK);
+            else if (b == SDL_BUTTON_RIGHT) push(PCS_IN_RCLICK);
+            return 1;
+        }
+        if (b == SDL_BUTTON_LEFT || b == SDL_BUTTON_RIGHT) {
+            g_click = b == SDL_BUTTON_LEFT ? 1 : 2;
+            g_click_age = 0;
+        }
+        return g_guard;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (g_mouse_buttons_down > 0) --g_mouse_buttons_down;
+        return g_open || g_guard;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (!g_open || g_cap_kind >= 0) return g_open;
+        g_device = PCS_DEV_MOUSE;
+        if (ev->wheel.y > 0) push(PCS_IN_WHEEL_UP);
+        else if (ev->wheel.y < 0) push(PCS_IN_WHEEL_DOWN);
+        return 1;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        std::memset(g_key_down, 0, sizeof g_key_down);
+        g_pad_buttons_down = g_mouse_buttons_down = 0;
+        g_repeat_dir = PCS_IN_NONE;
+        return 0;
+    }
+    return 0;
+}
+
+bool anything_held() {
+    for (bool d : g_key_down) if (d) return true;
+    return g_pad_buttons_down > 0 || g_mouse_buttons_down > 0 || g_stick_x || g_stick_y;
+}
+
+/* ---- the provider ------------------------------------------------------------- */
+int p_attach(void*, void*, void*, const PsxMenuHost* host) {
+    if (!host || host->abi_version != PSX_MENU_ABI_VERSION) return 0;
+    g_host = host;
+    g_attached = true;
+    g_sink_direct = false;   /* the runtime now owns the sink and forwards to us */
+    return 1;
+}
+int p_event(void*, const void* ev) { return handle_event(static_cast<const SDL_Event*>(ev)); }
+/* "Open" for the runtime = the game's input must read as released. */
+int p_is_open(void*) { return g_open || g_guard; }
+void p_set_open(void*, int) {}
+void p_draw(void*, int, int) {}
+void p_detach(void*) { g_host = nullptr; g_attached = false; g_sink_direct = false; }
+
+const PsxMenuProvider g_provider = {
+    PSX_MENU_ABI_VERSION, "ct2-pc-settings", nullptr,
+    p_attach, p_event, p_is_open, p_set_open, p_draw, p_detach,
+};
+
+int direct_sink(const void* ev, void*) { return handle_event(static_cast<const SDL_Event*>(ev)); }
+
+/* Registered before the game window opens (static initialisation). */
+const int g_registered = psx_menu_set_provider(&g_provider);
+
+}  // namespace
+
+extern "C" {
+
+void pcs_input_init(void) { (void)g_registered; }
+int pcs_host_attached(void) { return g_attached; }
+const void* pcs_host(void) { return g_host; }
+
+void pcs_input_set_open(int open) {
+    if (open && !g_open) {
+        g_q_head = g_q_tail = 0;
+        g_repeat_dir = PCS_IN_NONE;
+        g_guard = false;
+    }
+    if (!open && g_open) g_guard = true;
+    g_open = open != 0;
+    if (!open) { g_cap_kind = -1; g_q_head = g_q_tail = 0; g_repeat_dir = PCS_IN_NONE; }
+}
+int pcs_input_is_open(void) { return g_open; }
+
+int pcs_input_next(void) {
+    if (g_q_head == g_q_tail) return PCS_IN_NONE;
+    const int a = g_queue[g_q_head];
+    g_q_head = (g_q_head + 1) % 32;
+    return a;
+}
+
+void pcs_input_flush(void) { g_q_head = g_q_tail = 0; }
+
+void pcs_input_tick(void) {
+    /* Without an attached provider (Vulkan, software renderer) take the
+     * events and the input capture directly. */
+    if (!g_attached && !g_sink_direct) {
+        psx_host_set_input_sink(direct_sink, nullptr);
+        g_sink_direct = true;
+    }
+    if (g_guard && !anything_held()) g_guard = false;
+    if (!g_attached) psx_host_set_ui_capture(g_open || g_guard);
+    if (g_open && g_cap_kind < 0 && g_repeat_dir != PCS_IN_NONE) {
+        ++g_repeat_frames;
+        if (g_repeat_frames >= 20 && (g_repeat_frames - 20) % 5 == 0) push(g_repeat_dir);
+    }
+    if (g_cap_kind >= 0 && SDL_GetTicks() > g_cap_deadline) capture_done(-1);
+    if (g_click && ++g_click_age > 3) g_click = 0;
+}
+
+int pcs_input_last_device(void) { return g_device; }
+
+/* Test bench: device, release guard, keyboard focus (as a JSON fragment). */
+const char* pcs_input_debug(void) {
+    static char buf[160];
+    int held = 0;
+    for (bool d : g_key_down) held += d;
+    std::snprintf(buf, sizeof buf,
+                  "\"device\":%d,\"pad_style\":%d,\"guard\":%d,\"keys_held\":%d,"
+                  "\"pad_held\":%d,\"mouse_held\":%d,\"focus\":%d,\"attached\":%d",
+                  g_device, g_pad_style, g_guard, held, g_pad_buttons_down,
+                  g_mouse_buttons_down, SDL_GetKeyboardFocus() != nullptr, g_attached);
+    return buf;
+}
+int pcs_input_pad_style(void) { return g_pad_style; }
+
+int pcs_input_pointer(int* x, int* y) {
+    if (x) *x = g_px;
+    if (y) *y = g_py;
+    return g_pointer_valid;
+}
+int pcs_input_pointer_moved(void) {
+    const bool m = g_pointer_moved;
+    g_pointer_moved = false;
+    return m;
+}
+int pcs_input_take_click(void) {
+    const int c = g_click;
+    g_click = 0;
+    return c;
+}
+
+void pcs_input_begin_capture(int kind, int bind) {
+    g_cap_kind = kind;
+    g_cap_bind = bind;
+    g_cap_result = 0;
+    g_cap_deadline = SDL_GetTicks() + 6000;
+    g_repeat_dir = PCS_IN_NONE;
+    g_q_head = g_q_tail = 0;
+}
+int pcs_input_capturing(void) { return g_cap_kind >= 0; }
+int pcs_input_capture_result(void) {
+    const int r = g_cap_result;
+    g_cap_result = 0;
+    return r;
+}
+
+}  // extern "C"

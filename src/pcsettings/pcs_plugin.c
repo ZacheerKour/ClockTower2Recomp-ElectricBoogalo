@@ -1,0 +1,133 @@
+/* pcs_plugin.c -- registers PC Settings with the runtime.
+ *
+ * Shipped as a hidden, always-on preloaded package (mods/preloaded/packages/
+ * ct2.pc-settings), so it is part of the port rather than an optional mod.
+ * Mod plans are cleared online, so it is inactive in netplay. */
+#include "pcs.h"
+
+#include "gpu.h"
+#include "guncon_map.h"
+#include "mod_plugins.h"
+#include "psx_sdl.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void pcs_title_activate(void);
+void pcs_title_vblank(void);
+void pcs_title_status(char *out, int cap);
+
+static int s_settings_ready;
+
+static void pcs_activate(void) {
+    pcs_input_init();
+    pcs_title_activate();
+}
+
+static void pcs_vblank(void) {
+    if (!s_settings_ready) {
+        pcs_settings_init();
+        s_settings_ready = 1;
+    }
+    pcs_title_vblank();
+    pcs_input_tick();
+    pcs_settings_service();
+}
+
+/* ---- test bench (TCP: {"cmd":"mod_cmd","name":"pcs",...}) ---------------- */
+static int cmd_status(const char *args, char *reply, int cap) {
+    (void)args;
+    pcs_title_status(reply, cap);
+    return 1;
+}
+
+/* "pcs_mouse X Y [move|left|right|wheelup|wheeldown|none]": X Y in game-screen
+ * pixels; pushes real SDL events into the window, like a player would. */
+static int cmd_mouse(const char *args, char *reply, int cap) {
+    int gx = 0, gy = 0;
+    char what[16] = "move";
+    if (!args || sscanf(args, "%d %d %15s", &gx, &gy, what) < 2) {
+        snprintf(reply, (size_t)cap, "{\"ok\":false,\"error\":\"usage: X Y [move|left|right|wheelup|wheeldown]\"}");
+        return 0;
+    }
+    int count = 0;
+    SDL_Window **windows = SDL_GetWindows(&count);
+    SDL_Window *win = windows && count > 0 ? windows[0] : NULL;
+    SDL_free(windows);
+    int w = 0, h = 0;
+    if (!win || !SDL_GetWindowSize(win, &w, &h) || w <= 0 || h <= 0) {
+        snprintf(reply, (size_t)cap, "{\"ok\":false,\"error\":\"no window\"}");
+        return 0;
+    }
+    int rx, ry, rw, rh;
+    guncon_letterbox(w, h, 4, 3, &rx, &ry, &rw, &rh);
+    GpuDisplayInfo info;
+    gpu_get_display_info(&info);
+    const int dw = info.width ? (int)info.width : 320, dh = info.height ? (int)info.height : 240;
+    const float wx = (float)rx + ((float)gx + 0.5f) * (float)rw / (float)dw;
+    const float wy = (float)ry + ((float)gy + 0.5f) * (float)rh / (float)dh;
+    const SDL_WindowID id = SDL_GetWindowID(win);
+
+    if (!strcmp(what, "none")) {   /* only report where X Y is in the window */
+        snprintf(reply, (size_t)cap, "{\"ok\":true,\"window\":[%d,%d],\"at\":[%.1f,%.1f]}", w, h, wx, wy);
+        return 1;
+    }
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_MOUSE_MOTION;
+    ev.motion.windowID = id;
+    ev.motion.x = wx;
+    ev.motion.y = wy;
+    SDL_PushEvent(&ev);
+    if (!strcmp(what, "left") || !strcmp(what, "right")) {
+        memset(&ev, 0, sizeof ev);
+        ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        ev.button.windowID = id;
+        ev.button.button = !strcmp(what, "left") ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+        ev.button.down = true;
+        ev.button.clicks = 1;
+        ev.button.x = wx;
+        ev.button.y = wy;
+        SDL_PushEvent(&ev);
+        ev.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        ev.button.down = false;
+        SDL_PushEvent(&ev);
+    } else if (!strcmp(what, "wheelup") || !strcmp(what, "wheeldown")) {
+        memset(&ev, 0, sizeof ev);
+        ev.type = SDL_EVENT_MOUSE_WHEEL;
+        ev.wheel.windowID = id;
+        ev.wheel.y = !strcmp(what, "wheelup") ? 1.0f : -1.0f;
+        ev.wheel.mouse_x = wx;
+        ev.wheel.mouse_y = wy;
+        SDL_PushEvent(&ev);
+    }
+    snprintf(reply, (size_t)cap, "{\"ok\":true,\"window\":[%d,%d],\"at\":[%.1f,%.1f]}", w, h, wx, wy);
+    return 1;
+}
+
+/* "pcs_axis AXIS VALUE": a gamepad axis event (for stick and trigger
+ * capture tests; the debug server's host_button covers buttons). */
+static int cmd_axis(const char *args, char *reply, int cap) {
+    int axis = 0, value = 0;
+    if (!args || sscanf(args, "%d %d", &axis, &value) != 2) {
+        snprintf(reply, (size_t)cap, "{\"ok\":false}");
+        return 0;
+    }
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    ev.gaxis.axis = (Uint8)axis;
+    ev.gaxis.value = (Sint16)value;
+    SDL_PushEvent(&ev);
+    snprintf(reply, (size_t)cap, "{\"ok\":true}");
+    return 1;
+}
+
+PSX_MOD_CONSTRUCTOR(ct2_register_pc_settings) {
+    (void)psx_mod_register_activation_plugin("ct2.pc-settings", pcs_activate);
+    (void)psx_mod_register_vblank_plugin("ct2.pc-settings", pcs_vblank);
+    (void)psx_mod_register_command("pcs", cmd_status);
+    (void)psx_mod_register_command("pcs_mouse", cmd_mouse);
+    (void)psx_mod_register_command("pcs_axis", cmd_axis);
+}

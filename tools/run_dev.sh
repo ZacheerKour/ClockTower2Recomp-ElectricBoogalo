@@ -17,6 +17,8 @@ mode=(--headless)
 [ "${HEADLESS:-1}" = 0 ] && mode=()
 cd "$work"
 export PSX_DEBUG_SERVER=1
+export PSX_NO_LAUNCHER="${PSX_NO_LAUNCHER:-1}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$work}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-dummy}"
 exec "$exe" "${mode[@]}" --game "$root/game.toml" --disc "$disc" \
     --memcard-dir "$work/saves" "$@"

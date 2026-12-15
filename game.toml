@@ -38,6 +38,8 @@ strict = true
 window_title = "Clock Tower II - The Struggle Within Recompiled"
 memcard_dir = "saves"
 overlay_cache = true
+# PC Settings ships as a hidden, always-on package: keep it out of the Mods page.
+hide_hidden_mod_features = true
 
 [video]
 renderer = "opengl"
