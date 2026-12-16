@@ -142,6 +142,7 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* RENDERER */          CHOICE(kRendererCaps, kRendererText, 0, 1, nullptr),
     /* RENDER_THREAD */     TOGGLE(1, 1, nullptr),   /* game.toml [video] render_thread = true */
     /* PRESENT_THREAD */    TOGGLE(0, 1, nullptr),
+    /* SMOOTH */            TOGGLE(1, 0, nullptr),   /* [video] frame_interpolation_fps = 30 is off */
     /* SUPERSAMPLE */       SLIDER(1, 4, 1, 1, 1, "video.supersample"),
     /* FAST_BOOT */         TOGGLE(0, 1, "video.fast_boot"),
     /* VOLUME */            SLIDER(0, 100, 5, 100, 0, nullptr),
@@ -272,6 +273,7 @@ int read_saved(int id, const UserSettings& s) {
         return sp.def;
     case PCS_S_RENDER_THREAD: return s.has_render_thread ? s.render_thread : sp.def;
     case PCS_S_PRESENT_THREAD: return s.has_present_thread ? s.present_thread : sp.def;
+    case PCS_S_SMOOTH: return !(s.has_frame_interpolation_fps && s.frame_interpolation_fps == 30);
     case PCS_S_SUPERSAMPLE: return v.empty() ? sp.def : std::clamp(int(std::lround(std::atof(v.c_str()))), 1, 4);
     case PCS_S_FAST_BOOT: return s.has_fast_boot ? s.fast_boot : sp.def;
     case PCS_S_VOLUME: return s.has_volume ? std::clamp(s.volume, 0, 100) : sp.def;
@@ -334,6 +336,9 @@ void write_saved(int id, int value, UserSettings& s) {
     case PCS_S_RENDERER: s.has_renderer = !reset; s.renderer = kRendererValues[reset ? sp.def : value]; return;
     case PCS_S_RENDER_THREAD: s.has_render_thread = !reset; s.render_thread = value > 0; return;
     case PCS_S_PRESENT_THREAD: s.has_present_thread = !reset; s.present_thread = value > 0; return;
+    /* The engine's own meaning of this key is retired, so it is free. Its on/off
+     * keys (frame_interpolation, frame_generation) are not: it writes those itself. */
+    case PCS_S_SMOOTH: s.has_frame_interpolation_fps = value == 0; s.frame_interpolation_fps = 30; return;
     case PCS_S_FAST_BOOT: s.has_fast_boot = !reset; s.fast_boot = value > 0; return;
     case PCS_S_VOLUME: s.has_volume = !reset; s.volume = reset ? 100 : value; return;
     case PCS_S_INPUT_DEVICE:
@@ -615,6 +620,7 @@ void pcs_settings_init(void) {
     for (int i = 0; i < PCS_S_COUNT; ++i) g_value[i] = g_boot[i] = read_saved(i, s);
     refresh_live_values();
     g_boot_auto_res = g_value[PCS_S_RESOLUTION] == 7;
+    ct2_smooth_enable(g_value[PCS_S_SMOOTH]);
 }
 
 int pcs_setting_info(int id, PcsValueInfo* out) {
@@ -656,6 +662,7 @@ int pcs_setting_enabled(int id) {
     case PCS_S_ANISOTROPY: return g_value[PCS_S_MIPMAPS] != 0;
     case PCS_S_RENDER_THREAD: return renderer_is_gl();
     case PCS_S_PRESENT_THREAD: return renderer_is_gl() && g_value[PCS_S_RENDER_THREAD];
+    case PCS_S_SMOOTH: return kRendererValues[g_value[PCS_S_RENDERER]] != 0;
     case PCS_S_SUPERSAMPLE: return g_value[PCS_S_RESOLUTION] == 7;
     }
     (void)h;
@@ -670,6 +677,7 @@ const char* pcs_setting_disabled_reason(int id, int caps) {
     case PCS_S_ANISOTROPY: return caps ? "TURN ON MIPMAPS" : "Turn on Mipmaps first.";
     case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
     case PCS_S_PRESENT_THREAD: return caps ? "NEEDS RENDER THREAD" : "Turn on Render Thread first.";
+    case PCS_S_SMOOTH: return caps ? "OPENGL OR VULKAN ONLY" : "OpenGL or Vulkan only.";
     case PCS_S_SUPERSAMPLE: return caps ? "NEEDS AUTOMATIC SCALE" : "Needs Automatic scale.";
     }
     return nullptr;
@@ -719,6 +727,7 @@ int pcs_setting_set(int id, int value) {
     case PCS_S_ANTIALIAS: live = h != nullptr; g_aa_post = live; break;
     case PCS_S_DITHERING: live = h != nullptr; g_dither_post = live; break;
     case PCS_S_VOLUME: break;
+    case PCS_S_SMOOTH: ct2_smooth_enable(value); break;
     case PCS_S_INPUT_DEVICE: case PCS_S_DEADZONE:
 #if defined(PCS_HAS_LAUNCHER_ABI)
         live = h && h->launcher_settings_get && h->launcher_settings_apply;

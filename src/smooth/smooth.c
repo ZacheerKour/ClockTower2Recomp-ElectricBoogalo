@@ -15,6 +15,7 @@
 #include "mod_plugins.h"
 #include "presentation_gpu.h"
 #include "../../psxrecomp/runtime/src/gpu_uv.h"
+#include "../pcsettings/pcs.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -90,7 +91,7 @@ static struct { uint32_t list, env[6]; } s_sent[MAX_SENT];
 static int s_sent_count, s_in_frame_end, s_pending_from, s_skin_from, s_previous_area_y = -1;
 static const char *s_why = "";
 /* 0 off, 1 half-way pictures, 2 redraw the game's own picture (check) */
-static int s_mode = 1;
+static _Atomic int s_mode = 1;
 static int s_compare;
 
 /* ---- watching the game ---------------------------------------------------- */
@@ -697,6 +698,11 @@ static void forget(void) {
     s_in_frame_end = 0;
     s_previous_area_y = -1;
     picture_reset(s_now);
+}
+
+void ct2_smooth_enable(int on) {
+    s_mode = on != 0;
+    forget();
 }
 
 static void activate(void) {

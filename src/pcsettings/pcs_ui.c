@@ -61,6 +61,7 @@ static const PcsRow kPerformance[] = {
     V(PCS_S_RENDERER, "RENDERER", "Renderer"),
     V(PCS_S_RENDER_THREAD, "RENDER THREAD", "Render Thread"),
     V(PCS_S_PRESENT_THREAD, "PRESENT THREAD", "Present Thread"),
+    V(PCS_S_SMOOTH, "SMOOTH MOTION", "Smooth Motion"),
     H("LOAD", "Load"),
     V(PCS_S_SUPERSAMPLE, "SUPERSAMPLE", "Supersampling"),
     V(PCS_S_FAST_BOOT, "FAST BOOT", "Skip Console Logo"),

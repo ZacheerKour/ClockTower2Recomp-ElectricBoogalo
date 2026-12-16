@@ -316,6 +316,12 @@ def check():
         expect("Display defaults are saved", "crt_filter" not in saved() and "antialiasing" not in saved(), saved())
         key(d, "Escape", 12)
         row(d, 2); key(d, "Return", 12)                       # Performance
+        row(d, 4); key(d, "Right", 12)                        # Smooth Motion: Off
+        d.shot(str(SHOTS / "performance.png"))
+        expect("Smooth Motion can be turned off live and is saved",
+               "frame_interpolation_fps = 30" in saved() and smooth(d)["mode"] == 0, (smooth(d), saved()))
+        key(d, "Right", 12)
+        expect("and on again", "frame_interpolation_fps" not in saved() and smooth(d)["mode"] == 1, (smooth(d), saved()))
         row(d, 1); key(d, "Right", 18); key(d, "Escape", 12)  # Renderer: Software
         row(d, 4); key(d, "Return", 12)                       # Controls
         row(d, 2); key(d, "Right", 28)                        # Deadzone

@@ -31,6 +31,8 @@ extern "C" {
 
 struct CPUState;
 
+void ct2_smooth_enable(int on);     /* src/smooth: 60 pictures per second in gameplay */
+
 /* ------------------------------------------------------------------------
  * Settings registry (pcs_settings.cpp)
  * ---------------------------------------------------------------------- */
@@ -43,7 +45,7 @@ enum PcsSetting {
     PCS_S_ANTIALIAS, PCS_S_PGXP, PCS_S_PERSPECTIVE, PCS_S_MIPMAPS,
     PCS_S_ANISOTROPY, PCS_S_BLENDING, PCS_S_BLOOM,
     /* Performance */
-    PCS_S_RENDERER, PCS_S_RENDER_THREAD, PCS_S_PRESENT_THREAD,
+    PCS_S_RENDERER, PCS_S_RENDER_THREAD, PCS_S_PRESENT_THREAD, PCS_S_SMOOTH,
     PCS_S_SUPERSAMPLE, PCS_S_FAST_BOOT,
     /* Audio */
     PCS_S_VOLUME, PCS_S_ENHANCED_AUDIO, PCS_S_AUDIO_BUFFER,
