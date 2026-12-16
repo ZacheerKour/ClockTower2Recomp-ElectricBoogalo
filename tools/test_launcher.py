@@ -82,6 +82,23 @@ def write_chd(path, frames):
     path.write_bytes(head.ljust(48, b"\0") + (124).to_bytes(8, "big") + b"\0" * 68 + meta)
 
 
+def hostile_zip(path):
+    """Its directory is at sector 2000 and gives the last possible sector for SYSTEM.CNF."""
+    def le(n):
+        return n.to_bytes(4, "little")
+    name = b"SYSTEM.CNF;1"
+    entry = bytes([33 + len(name), 0]) + le(0xFFFFFFFF) + b"\0" * 4 + le(70) + b"\0" * 18 + bytes([len(name)]) + name
+    pvd = (b"\x01CD001\x01\0" + b" " * 32 + b"CLOCK TOWER II".ljust(32)).ljust(156, b"\0") + \
+          bytes([34, 0]) + le(2000) + b"\0" * 4 + le(2048) + b"\0" * 20
+    data = bytearray(2048 * 2100)
+    data[16 * 2048:16 * 2048 + len(pvd)] = pvd
+    data[2000 * 2048:2000 * 2048 + len(entry)] = entry
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("clock tower.cue", 'FILE "clock tower.bin" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n')
+        z.writestr("clock tower.bin", bytes(data))
+        z.writestr("padding", bytes(1 << 20), zipfile.ZIP_STORED)      # small archives are skipped
+
+
 def fixture():
     shutil.rmtree(BASE, ignore_errors=True)
     for d in ("tools", "psxrecomp/tools", "psxrecomp/lib/core", "recomp-ui", "build"):
@@ -272,6 +289,18 @@ def check(toolchain):
     r = run_script(good, bare)
     expect("names a missing submodule before downloading", r[0] == 1 and "core" in r[1] and "--recurs" in r[1], r)
     (REPO / "psxrecomp/lib/core/x").write_text("")
+
+    # The launcher's disc list, on an image made to send it out of bounds
+    (down / "hostile").mkdir()
+    hostile_zip(down / "hostile/clock tower.zip")
+    exe = max((ROOT / "build" / b / "ClockTower2.exe" for b in ("quick", "debug")),
+              key=lambda p: p.stat().st_mtime if p.exists() else 0)
+    if exe.exists():
+        p = subprocess.run([str(exe), "--list", "--no-default-search", "--search", str(down / "hostile")],
+                           env=env, cwd=BASE, capture_output=True, timeout=40)
+        expect("a hostile image does not crash the disc list", p.returncode in (0, 1) and b"clock tower.zip" in p.stdout, (hex(p.returncode), p.stdout))
+    else:
+        print("SKIP the disc list: ClockTower2.exe is not built")
 
     # Closing and second copies
     (REPO / "hang").write_text("")

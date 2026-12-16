@@ -107,7 +107,7 @@ public:
     bool ok() const { return it_ != nullptr; }
     int sector_size() const override { return size_; }
     bool raw(std::uint32_t lba, std::uint8_t* out) override {
-        const std::size_t need = std::size_t(lba + 1) * size_;
+        const std::size_t need = (std::size_t(lba) + 1) * size_;   // lba comes from the image and may be the last one
         if (need > kZipPrefixLimit) return false;
         while (buf_.size() < need && it_) {
             const std::size_t old = buf_.size();
