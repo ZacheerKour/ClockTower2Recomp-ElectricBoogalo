@@ -4,6 +4,8 @@ player's window, saves or settings.
 
   python tools/devtest.py build              build build/debug (has the debug server)
   python tools/devtest.py check              run the regression checks, exit 1 on a failure
+  python tools/devtest.py launcher           check Play.exe and the first-run setup with a made-up disc
+  python tools/devtest.py play-exe           rebuild the tracked Play.exe from tools/bootstrap.cpp
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -223,6 +225,10 @@ def check():
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+    return report(results)
+
+
+def report(results):
     bad = [n for n, ok in results if not ok]
     commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     with open(WORK / "results.log", "a", encoding="utf-8") as log:
@@ -250,6 +256,11 @@ if __name__ == "__main__":
         sys.exit(build())
     if cmd == "check":
         sys.exit(check())
+    if cmd in ("launcher", "play-exe"):
+        import test_launcher
+        if cmd == "launcher":
+            sys.exit(report(test_launcher.check(toolchain())))
+        sys.exit(test_launcher.compile_play(ROOT / "Play.exe", toolchain()))
     if cmd == "start":
         print("running, pid", start()[0].pid)
     elif cmd == "stop":

@@ -23,9 +23,10 @@ menu drawn with the game's own menus and fonts.
 
 2. Open the cloned folder and double-click **`Play.exe`** (or run `.\Play.exe` from a terminal).
    - On the first run it asks for your own disc: a `.7z` or `.zip` containing a `.cue`/`.bin`, or a
-     `.cue`/`.bin`, `.chd` or `.iso`/`.img` directly. You can also drag a disc file onto **`Play.exe`**,
-     or use `.\Play.exe -Disc "C:\path\to\disc.7z"`.
-   - Archives are unpacked once into the ignored `disc\` folder. If the pinned build toolchain is not
+     `.cue`/`.bin` or `.chd` directly. A 2048-byte `.iso` is refused: it has lost the movies and voices.
+     You can also drag a disc file onto **`Play.exe`**, or use `.\Play.exe -Disc "C:\path\to\disc.7z"`.
+   - It checks that the disc is the right one before it downloads anything. Archives are unpacked once into
+     the ignored `disc\` folder. If the pinned build toolchain is not
      already cached, it downloads it to `%LOCALAPPDATA%\ClockTower2Recomp` (about 200 MB, one time).
    - It then builds the port once and opens the Clock Tower II launcher with your disc selected. Press
      **PLAY**.
@@ -105,6 +106,8 @@ Measurements and details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 * `tools/devtest.py build`, then `check`, builds a development copy and runs the
   regression checks in a hidden window with its own saves. Output: `build/devtest/`.
+* `tools/devtest.py launcher` checks `Play.exe` and the first-run setup with a made-up disc, on a hidden
+  desktop. After a change to `tools/bootstrap.cpp`, run `tools/devtest.py play-exe` to rebuild `Play.exe`.
 * `tools/run_dev.sh <disc.cue> <work-dir>` starts a development build headless with
   the TCP debug server. Keep `<work-dir>` a scratch folder or a copy of your saves.
 * `tools/psxctl.py` sends one debug-server command (`ping`, `screenshot`, `read_ram`, ...).

@@ -2,6 +2,7 @@
 // Own code, MIT licensed. Shows a launcher window, accepts a dragged/browsed
 // disc image or archive, runs tools/quick_start.ps1 without a console window,
 // and starts the game when the disc is ready.
+// After a change, rebuild the tracked exe: python tools/devtest.py play-exe
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -21,7 +22,7 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"ClockTower2PlayUI";
 constexpr UINT_PTR kTimerId = 1;
-constexpr UINT kMsgPrepDone = WM_APP + 1;
+constexpr wchar_t kErrorMark[] = L"ERROR: ";    // quick_start.ps1 puts it before its last word
 
 enum class State { NeedDisc, Preparing, Ready, Error };
 
@@ -54,6 +55,7 @@ struct App {
     RECT playRect{};
 
     PROCESS_INFORMATION prep{};
+    HANDLE job = nullptr;       // holds the whole build; Windows ends it when this closes
     bool prepRunning = false;
     int anim = 0;
     std::wstring lastStatusLine;
@@ -260,7 +262,7 @@ void Paint() {
         DrawTextIn(mem, L"Drop your disc file here, or click BROWSE", g.fBody, RGB(205, 205, 225), r1,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         RECT r2{S(62), S(184), w - S(62), S(206)};
-        DrawTextIn(mem, L".7z  .zip  .cue/.bin  .chd  .iso  .img", g.fSmall, RGB(140, 140, 165), r2,
+        DrawTextIn(mem, L".7z  .zip  .cue/.bin  .chd", g.fSmall, RGB(140, 140, 165), r2,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         const size_t slash = g.disc.find_last_of(L"\\/");
@@ -332,13 +334,21 @@ void Paint() {
     EndPaint(g.hwnd, &ps);
 }
 
+// Forget the setup, and end whatever is left of it.
+void ReleasePrep() {
+    if (!g.prepRunning) return;
+    CloseHandle(g.job);
+    CloseHandle(g.prep.hProcess);
+    CloseHandle(g.prep.hThread);
+    g.job = nullptr;
+    g.prep = {};
+    g.prepRunning = false;
+}
+
 void OnPrepFinished() {
     DWORD code = 1;
     GetExitCodeProcess(g.prep.hProcess, &code);
-    CloseHandle(g.prep.hProcess);
-    CloseHandle(g.prep.hThread);
-    g.prep = {};
-    g.prepRunning = false;
+    ReleasePrep();
     if (code == 0) {
         const std::wstring stamp = g.root + L"\\build\\quick\\.quick-start-disc";
         const std::wstring resolved = FirstLine(ReadUtf8(stamp));
@@ -350,15 +360,18 @@ void OnPrepFinished() {
         SetState(State::Ready, L"Ready to play.");
     } else {
         const std::wstring logHint = L"See " + g.logFile + L" for details.";
-        SetState(State::Error, L"Could not prepare the game.");
-        g.detail = logHint;
-        InvalidateRect(g.hwnd, nullptr, FALSE);
-        std::wstring message = L"Preparation failed (exit " + std::to_wstring(code) + L").\n\n" + logHint;
-        std::wstring tail = ReadUtf8(g.consoleLog);
-        if (tail.empty()) tail = ReadUtf8(g.logFile);
-        if (!tail.empty()) {
+        std::wstring message = ReadUtf8(g.statusFile);
+        if (message.rfind(kErrorMark, 0) == 0) {
+            message.erase(0, wcslen(kErrorMark));
+            SetState(State::Error, FirstLine(message));
+        } else {        // the script died before it could say why
+            SetState(State::Error, L"Could not prepare the game.");
+            g.detail = logHint;
+            message = L"Preparation failed (exit " + std::to_wstring(code) + L").\n\n" + logHint;
+            std::wstring tail = ReadUtf8(g.consoleLog);
+            if (tail.empty()) tail = ReadUtf8(g.logFile);
             if (tail.size() > 700) tail = tail.substr(tail.size() - 700);
-            message += L"\n\n" + tail;
+            if (!tail.empty()) message += L"\n\n" + tail;
         }
         MessageBoxW(g.hwnd, message.c_str(), L"Clock Tower II", MB_OK | MB_ICONERROR);
     }
@@ -368,7 +381,7 @@ void Tick() {
     if (g.state == State::Preparing) {
         ++g.anim;
         const std::wstring line = ReadUtf8(g.statusFile);
-        if (!line.empty() && line != g.lastStatusLine) {
+        if (!line.empty() && line != g.lastStatusLine && line.rfind(kErrorMark, 0) != 0) {
             g.lastStatusLine = line;
             g.status = line;
         }
@@ -420,13 +433,27 @@ void StartPreparation() {
     si.hStdError = log;
     si.hStdInput = nullptr;
     PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW, nullptr, g.root.c_str(), &si, &pi);
+    BOOL ok = CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
+                                   CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, g.root.c_str(), &si, &pi);
     CloseHandle(log);
+    // The job takes in everything the script starts, so the build cannot outlive this window.
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (ok && !(job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof limit) &&
+                AssignProcessToJobObject(job, pi.hProcess))) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        ok = FALSE;
+    }
     if (!ok) {
+        if (job) CloseHandle(job);
         SetState(State::Error, L"Could not start Windows PowerShell to prepare the game.");
         return;
     }
+    ResumeThread(pi.hThread);
+    g.job = job;
     g.prep = pi;
     g.prepRunning = true;
     SetTimer(g.hwnd, kTimerId, 120, nullptr);
@@ -608,31 +635,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_KEYDOWN:
         if (wp == VK_RETURN && g.state == State::Ready) LaunchGame();
-        else if (wp == VK_ESCAPE) DestroyWindow(hwnd);
+        else if (wp == VK_ESCAPE) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return 0;
     case WM_CLOSE:
         if (PrepBusy()) {
             if (MessageBoxW(hwnd, L"The first-run setup is still running. Close anyway?",
                             L"Clock Tower II", MB_YESNO | MB_ICONQUESTION) != IDYES)
                 return 0;
-            if (g.prepRunning) {
-                TerminateProcess(g.prep.hProcess, 1);
-                WaitForSingleObject(g.prep.hProcess, 3000);
-                CloseHandle(g.prep.hProcess);
-                CloseHandle(g.prep.hThread);
-                g.prep = {};
-                g.prepRunning = false;
-            }
         }
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
-        if (g.prepRunning) {
-            TerminateProcess(g.prep.hProcess, 1);
-            CloseHandle(g.prep.hProcess);
-            CloseHandle(g.prep.hThread);
-            g.prepRunning = false;
-        }
+        ReleasePrep();
         KillTimer(hwnd, kTimerId);
         PostQuitMessage(0);
         return 0;
@@ -661,6 +675,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     const std::wstring buildDir = g.root + L"\\build";
     if (!DirExists(buildDir)) CreateDirectoryW(buildDir.c_str(), nullptr);
+    // One Play.exe per folder: the open handle is the lock, and Windows drops it at exit.
+    const std::wstring lock = buildDir + L"\\play.lock";
+    if (CreateFileW(lock.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE,
+                    nullptr) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION) {
+        // shortcut: may raise the window of a copy in another folder, if two folders are in use.
+        if (HWND open = FindWindowW(kClassName, nullptr)) {
+            if (IsIconic(open)) ShowWindow(open, SW_RESTORE);
+            SetForegroundWindow(open);
+        }
+        return 0;
+    }
     g.statusFile = buildDir + L"\\quick-start-status.txt";
     g.logFile = buildDir + L"\\quick-start-build.log";
     g.consoleLog = buildDir + L"\\quick-start-console.log";

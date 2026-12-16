@@ -23,9 +23,7 @@ $ToolchainVersion = '1.0.14'
 $ToolchainUrl = "https://github.com/RetroPortingToolKit/RetroPorting-Toolchains/releases/download/v$ToolchainVersion/cmake-clang-v1-windows-x64.zip"
 $ToolchainSha256 = '28da9742385e7ff875b3d9311e8ed89dbdc84f27b6ecba2bc0d0acc11f6d2b4d'
 
-function Write-Step([string]$Message) {
-    Write-Host ""
-    Write-Host "==> $Message" -ForegroundColor Cyan
+function Set-Status([string]$Message) {
     if ($script:StatusFile) {
         try {
             $parent = Split-Path -Parent $script:StatusFile
@@ -36,6 +34,93 @@ function Write-Step([string]$Message) {
             [IO.File]::WriteAllText($script:StatusFile, $Message, $utf8)
         } catch { }
     }
+}
+
+function Write-Step([string]$Message) {
+    Write-Host ""
+    Write-Host "==> $Message" -ForegroundColor Cyan
+    Set-Status $Message
+}
+
+# One setup per folder. Windows drops the lock when the process ends, however it ends.
+function Enter-SetupLock {
+    $build = Join-Path $Root 'build'
+    New-Item -ItemType Directory -Force -Path $build | Out-Null
+    try {
+        $script:SetupLock = [IO.File]::Open((Join-Path $build 'quick-start.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [IO.IOException] {
+        throw 'The setup is already running in this folder. Wait for it to finish, or close it.'
+    }
+}
+
+# Paths of the empty submodule folders, also inside submodules.
+function Get-MissingSource([string]$Dir) {
+    $list = Join-Path $Dir '.gitmodules'
+    if (-not (Test-Path -LiteralPath $list)) { return }
+    foreach ($m in Select-String -LiteralPath $list -Pattern '^\s*path\s*=\s*(.+?)\s*$') {
+        $sub = Join-Path $Dir $m.Matches[0].Groups[1].Value.Replace('/', '\')
+        if (Get-ChildItem -LiteralPath $sub -Force -ErrorAction SilentlyContinue | Select-Object -First 1) { Get-MissingSource $sub }
+        else { $sub.Substring($Root.Length + 1) }
+    }
+}
+
+# Why the build would refuse this disc, in plain words; nothing when it is the right one.
+# The build tools make the same comparison, but only after the toolchain download.
+function Get-DiscProblem([string]$Path) {
+    $toml = Get-Content -LiteralPath (Join-Path $Root 'game.toml') -Raw
+    $size = [long][regex]::Match($toml, 'known_sizes\s*=\s*\[\s*(\d+)').Groups[1].Value
+    $sha1 = [regex]::Match($toml, 'known_sha1\s*=\s*\[\s*"([0-9a-fA-F]{40})"').Groups[1].Value
+    $want = 'This port needs the USA version of Clock Tower II: The Struggle Within (SLUS-00695).'
+    $name = [IO.Path]::GetFileName($Path)
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+
+    if ([IO.Path]::GetExtension($Path) -ieq '.cue') {
+        $bin = [regex]::Match([IO.File]::ReadAllText($Path), '(?im)^\s*FILE\s+(?:"([^"]+)"|(\S+))')
+        $bin = $bin.Groups[1].Value + $bin.Groups[2].Value
+        if (-not $bin) { return "$name does not name a disc image. $want" }
+        $Path = Join-Path (Split-Path -Parent $Path) $bin
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+            return "$bin is missing. It belongs in the same folder as $name."
+        }
+        $name = $bin
+    }
+
+    $file = [IO.File]::OpenRead($Path)
+    try {
+        $read = {
+            param([long]$At, [int]$Count)
+            $bytes = New-Object byte[] $Count
+            [void]$file.Seek($At, 'Begin')
+            $latin1.GetString($bytes, 0, $file.Read($bytes, 0, $Count))
+        }
+        if ([IO.Path]::GetExtension($Path) -ieq '.chd') {
+            $head = & $read 0 64
+            if (-not $head.StartsWith('MComprHD')) { return "$name is not a CHD disc image, or it is damaged." }
+            # shortcut: compares the length of track 1 and only in CHD version 5; the build hashes the tracks.
+            if ($head.Length -eq 64 -and [int]$head[15] -eq 5) {
+                $at = 0L
+                foreach ($c in $head.Substring(48, 8).ToCharArray()) { $at = $at * 256 + [int]$c }
+                $frames = [regex]::Match((& $read $at 272), 'FRAMES:(\d+)').Groups[1].Value
+                if ($frames -and [long]$frames * 2352 -ne $size) { return "$name is another game, another version or an incomplete copy. $want" }
+            }
+            return
+        }
+        $length = $file.Length
+        $start = & $read 0 4MB
+    } finally { $file.Close() }
+
+    if ($length -eq $size -and (Get-FileHash -LiteralPath $Path -Algorithm SHA1).Hash -ieq $sha1) { return }
+    $serial = [regex]::Match($start, 'BOOT\s*=\s*cdrom:\\*([A-Z]{4})[_-](\d{3})\.?(\d{2})')
+    $serial = if ($serial.Success) { '{0}-{1}{2}' -f $serial.Groups[1].Value, $serial.Groups[2].Value, $serial.Groups[3].Value } else { '' }
+    if (-not $serial) { return "$name is not a PlayStation disc image, or it is damaged. $want" }
+    if ($serial -ne 'SLUS-00695') { return "$name is $serial, a different game or version. $want" }
+    if (-not $start.StartsWith([string][char]0 + ([string][char]255) * 10 + [char]0)) {
+        return "$name has lost the game's movies and voices, as 2048-byte .iso copies do. Use a .cue with its .bin, or a .chd."
+    }
+    if ($length -lt $size) {
+        return ('{0} is incomplete: it has {1:N0} of {2:N0} MB. Copy or unpack it again.' -f $name, ($length / 1MB), ($size / 1MB))
+    }
+    return "$name is the right game, but a different or damaged copy. The port is built from the standard (Redump) image of SLUS-00695."
 }
 
 function Test-Toolchain([string]$Dir) {
@@ -153,40 +238,50 @@ function Expand-DiscArchive([string]$Archive) {
     if ([string]::IsNullOrWhiteSpace($stem)) { $stem = 'disc' }
     $stem = ($stem -replace '[^A-Za-z0-9._ -]', '_').Trim()
     if ([string]::IsNullOrWhiteSpace($stem)) { $stem = 'disc' }
+    # The folder name carries the archive's size and date, so another archive of the
+    # same name gets its own folder. It only ever appears complete: see the move below.
+    $info = Get-Item -LiteralPath $Archive
+    $stem = '{0} {1:x}-{2:x}' -f $stem, $info.Length, [long]($info.LastWriteTimeUtc.Ticks / 10000000)
     $discRoot = Join-Path $Root 'disc'
-    $dest = Join-Path $discRoot $stem
-    $existing = Find-DiscInDir $dest
-    if ($existing) { return $existing }
+    $final = Join-Path $discRoot $stem
+    $existing = Find-DiscInDir $final
+    if ($existing -and -not (Get-DiscProblem $existing)) { return $existing }
+    if (Test-Path -LiteralPath $final) { Remove-Item -LiteralPath $final -Recurse -Force }
 
     Write-Step "Unpacking $([IO.Path]::GetFileName($Archive)) into .\disc\$stem"
     New-Item -ItemType Directory -Force -Path $discRoot | Out-Null
+    # Outside disc/, where nothing looks for discs.
+    $dest = Join-Path $Root 'build\unpack.partial'
     if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-
-    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    if (Test-Path -LiteralPath $tar) {
-        & $tar -xf $Archive -C $dest
-        if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive (tar exit $LASTEXITCODE)." }
-    } elseif ($ext -eq '.zip') {
-        Expand-Archive -LiteralPath $Archive -DestinationPath $dest -Force
-    } else {
-        $seven = @(
-            'C:\Program Files\7-Zip\7z.exe',
-            'C:\Program Files (x86)\7-Zip\7z.exe'
-        ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        if (-not $seven) {
-            $sevenCmd = Get-Command 7z.exe -ErrorAction SilentlyContinue
-            if ($sevenCmd) { $seven = $sevenCmd.Source }
+    try {
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        if (Test-Path -LiteralPath $tar) {
+            & $tar -xf $Archive -C $dest
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive. It may be damaged or only partly downloaded, or the disk may be full (tar exit $LASTEXITCODE)." }
+        } elseif ($ext -eq '.zip') {
+            Expand-Archive -LiteralPath $Archive -DestinationPath $dest -Force
+        } else {
+            $seven = @(
+                'C:\Program Files\7-Zip\7z.exe',
+                'C:\Program Files (x86)\7-Zip\7z.exe'
+            ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if (-not $seven) {
+                $sevenCmd = Get-Command 7z.exe -ErrorAction SilentlyContinue
+                if ($sevenCmd) { $seven = $sevenCmd.Source }
+            }
+            if (-not $seven) {
+                throw "This Windows build cannot unpack .7z archives. Install 7-Zip or extract the archive yourself, then point Play.cmd at its .cue file."
+            }
+            & $seven x -y "-o$dest" $Archive | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive (7-Zip exit $LASTEXITCODE)." }
         }
-        if (-not $seven) {
-            throw "This Windows build cannot unpack .7z archives. Install 7-Zip or extract the archive yourself, then point Play.cmd at its .cue file."
-        }
-        & $seven x -y "-o$dest" $Archive | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive (7-Zip exit $LASTEXITCODE)." }
+        if (-not (Find-DiscInDir $dest)) { throw "No .cue/.bin or .chd was found inside $Archive." }
+        Move-Item -LiteralPath $dest -Destination $final
+    } finally {
+        if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    $found = Find-DiscInDir $dest
-    if (-not $found) { throw "No .cue/.bin, .chd or .iso was found inside $Archive." }
-    return $found
+    return (Find-DiscInDir $final)
 }
 
 function Resolve-Disc([string]$Provided) {
@@ -244,7 +339,7 @@ function Test-NeedsBuild([string]$DiscPath) {
     if ($Rebuild -or -not (Test-Path -LiteralPath $launcher) -or -not (Test-Path -LiteralPath $game)) { return $true }
     $stamp = Join-Path $Root 'build\quick\.quick-start-disc'
     if (-not (Test-Path -LiteralPath $stamp)) { return $true }
-    $saved = @(Get-Content -LiteralPath $stamp -ErrorAction SilentlyContinue)
+    $saved = @(Get-Content -LiteralPath $stamp -Encoding UTF8 -ErrorAction SilentlyContinue)
     if ($saved.Count -lt 2) { return $true }
     if ($saved[0] -ne $DiscPath) { return $true }
     try {
@@ -271,17 +366,29 @@ function Test-NeedsBuild([string]$DiscPath) {
 }
 
 try {
-    $discPath = Resolve-Disc $Disc
-    $toolchain = Find-Toolchain
-    Use-Toolchain $toolchain
-    $python = Join-Path $toolchain 'python\python.exe'
-    if (-not (Test-Path -LiteralPath $python)) {
-        $pyCmd = Get-Command python.exe -ErrorAction SilentlyContinue
-        if (-not $pyCmd) { throw 'No Python interpreter found.' }
-        $python = $pyCmd.Source
+    Enter-SetupLock
+    $missing = @(Get-MissingSource $Root)
+    if ($missing) {
+        throw ("Parts of the source code are missing: $($missing -join ', ').`n`n" +
+               "GitHub's ZIP download leaves them out. Clone the repository with`ngit clone --recurse-submodules`n" +
+               "or, in a clone you already have, run`ngit submodule update --init --recursive")
     }
+    $discPath = Resolve-Disc $Disc
 
     if (Test-NeedsBuild $discPath) {
+        Write-Step "Checking your disc"
+        $problem = Get-DiscProblem $discPath
+        if ($problem) { throw $problem }
+
+        $toolchain = Find-Toolchain
+        Use-Toolchain $toolchain
+        $python = Join-Path $toolchain 'python\python.exe'
+        if (-not (Test-Path -LiteralPath $python)) {
+            $pyCmd = Get-Command python.exe -ErrorAction SilentlyContinue
+            if (-not $pyCmd) { throw 'No Python interpreter found.' }
+            $python = $pyCmd.Source
+        }
+
         Write-Step "Building the port (first run takes a few minutes)"
         $buildDir = Join-Path $Root 'build\quick'
         New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
@@ -300,11 +407,8 @@ try {
         $buildCode = $LASTEXITCODE
         $ErrorActionPreference = $oldEap
         if ($buildCode -ne 0) {
-            if (Test-Path -LiteralPath $log) {
-                Write-Host "--- last build log lines ---"
-                Get-Content -LiteralPath $log -Tail 30 | ForEach-Object { Write-Host $_ }
-            }
-            throw "Build failed (exit $buildCode). Full log: $log"
+            $tail = (Get-Content -LiteralPath $log -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
+            throw "The build failed (exit $buildCode). Full log: $log`n`n$tail"
         }
         $discTime = (Get-Item -LiteralPath $discPath).LastWriteTimeUtc.Ticks.ToString()
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -333,5 +437,6 @@ try {
 } catch {
     Write-Host ""
     Write-Host ("ERROR: " + $_.Exception.Message) -ForegroundColor Red
+    Set-Status ("ERROR: " + $_.Exception.Message)
     exit 1
 }
