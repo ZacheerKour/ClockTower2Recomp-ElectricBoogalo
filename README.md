@@ -103,6 +103,8 @@ Measurements and details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Development tools
 
+* `tools/devtest.py build`, then `check`, builds a development copy and runs the
+  regression checks in a hidden window with its own saves. Output: `build/devtest/`.
 * `tools/run_dev.sh <disc.cue> <work-dir>` starts a development build headless with
   the TCP debug server. Keep `<work-dir>` a scratch folder or a copy of your saves.
 * `tools/psxctl.py` sends one debug-server command (`ping`, `screenshot`, `read_ram`, ...).

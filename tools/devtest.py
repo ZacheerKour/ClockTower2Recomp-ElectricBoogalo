@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Local test bench: build, drive and check the port without touching the
+player's window, saves or settings.
+
+  python tools/devtest.py build              build build/debug (has the debug server)
+  python tools/devtest.py check              run the regression checks, exit 1 on a failure
+  python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
+  python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
+                                             recorded saves/diagnostics/session-* folder
+
+Everything it writes stays in build/devtest (ignored by git): game/ is the staged
+copy with its own saves and settings, shots/ the latest captures, results.log one
+line per check run. The game runs in a hidden window with the sound off.
+"""
+import csv
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from ct2drive import Driver  # noqa: E402
+
+BUILD, WORK = ROOT / "build/debug", ROOT / "build/devtest"
+GAME, SHOTS = WORK / "game", WORK / "shots"
+NAME = "Clock_Tower_II_-_The_Struggle_Within"
+PORT_TYPE = 0x8007314A      # the game's type of port 1: 0 pad, 1 PS1 Mouse
+POINTER = 0x8006F104        # title pointer: s16 x, y
+
+
+def disc():
+    cues = sorted((ROOT / "disc").rglob("*.cue"))
+    if not cues:
+        sys.exit("devtest: no .cue under disc/")
+    return cues[0]
+
+
+def toolchain():
+    for path in (os.environ.get("PSXRECOMP_TOOLCHAIN_DIR"),
+                 Path.home() / ".local/share/retcomm/toolchains/cmake-clang-v1/latest",
+                 *sorted((Path(os.environ.get("LOCALAPPDATA", "")) / "ClockTower2Recomp/toolchain").glob("cmake-clang-v1-*/"))):
+        if path and (Path(path) / "bin").is_dir():
+            return Path(path)
+    return None     # use the compiler and cmake on PATH
+
+
+def build():
+    env, tc = dict(os.environ, PYTHONUTF8="1"), toolchain()
+    if tc:
+        env["PATH"] = str(tc / "bin") + os.pathsep + env["PATH"]
+    WORK.mkdir(parents=True, exist_ok=True)
+    log = WORK / "build.log"
+    cmake = shutil.which("cmake", path=env["PATH"]) or "cmake"
+    with open(log, "w", encoding="utf-8") as out:
+        code = subprocess.call([sys.executable, str(ROOT / "psxrecomp/tools/title.py"), "build",
+                                "--project-root", str(ROOT), "--mode", "debug", "--cmake", cmake,
+                                "--cmake-arg=-DCMAKE_BUILD_TYPE=Release", "--disc", str(disc())],
+                               stdout=out, stderr=subprocess.STDOUT, env=env)
+    if code:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        print("\n".join([x for x in lines if "error:" in x or "FAILED" in x][:20] or lines[-20:]))
+    print("build", "FAILED" if code else "ok", log)
+    return code
+
+
+def start():
+    """Stage a fresh copy with default settings and start it; returns (process, Driver)."""
+    try:
+        Driver().frame()
+        sys.exit("devtest: a game already answers on the debug port; run 'devtest.py stop' first")
+    except OSError:
+        pass
+    exe = next((p for p in (BUILD / (NAME + ".exe"), BUILD / NAME) if p.is_file()), None)
+    if not exe:
+        sys.exit("devtest: no dev build; run 'devtest.py build' first")
+    shutil.rmtree(GAME, ignore_errors=True)
+    (GAME / "saves").mkdir(parents=True)
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    for item in (exe.name, NAME + ".execution.json", "psx_game_version.txt"):
+        shutil.copy2(BUILD / item, GAME)
+    for item in ("assets", "bios", "mods"):
+        shutil.copytree(BUILD / item, GAME / item, ignore=shutil.ignore_patterns("state.toml"))
+    shutil.copy2(ROOT / "game.toml", GAME)
+    with open(GAME / "run.log", "w") as log:
+        proc = subprocess.Popen([str(GAME / exe.name), "--hidden-window", "--no-launcher", "--game", "game.toml",
+                                 "--disc", str(disc()), "--memcard-dir", str(GAME / "saves")],
+                                cwd=GAME, stdout=log, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, PSX_DEBUG_SERVER="1", SDL_AUDIODRIVER="dummy"))
+    for _ in range(80):
+        if proc.poll() is not None:
+            break
+        try:
+            d = Driver()
+            d.frame()
+            return proc, d
+        except OSError:
+            time.sleep(0.5)
+    proc.kill()
+    sys.exit("devtest: the game did not start; see " + str(GAME / "run.log"))
+
+
+def stop(d=None):
+    try:
+        (d or Driver()).c.call("quit")
+    except (OSError, ValueError):
+        pass
+
+
+# --- helpers for driving the game ---------------------------------------------
+def u16(d, addr):
+    return struct.unpack("<H", d.read("0x%08x" % addr, 2))[0]
+
+
+def pcs(d):
+    return json.loads(d.c.call("mod_cmd", name="pcs")["reply"])
+
+
+def key(d, name, wait=8):
+    d.key(name)
+    d.wait(wait)
+
+
+def title_menu(d):
+    while d.frame() < 600:
+        time.sleep(0.2)
+    for _ in range(7):
+        d.press("start", frames=6)
+        d.wait(90)
+    d.wait(60)
+
+
+def move(d, x, y):
+    """PS1 Mouse motion to x,y. The game pulls its pointer to the selected row
+    on any frame without motion, so this moves every frame until it is there."""
+    for _ in range(80):
+        px, py = struct.unpack("<hh", d.read("0x%08x" % POINTER, 4))
+        dx, dy = (x - px) // 2, y - py
+        if abs(dx) < 3 and abs(dy) < 3:
+            return
+        d.c.call("mod_cmd", name="pcs_rel", args="%d %d 0" % (max(-60, min(60, dx)), max(-60, min(60, dy))))
+        d.wait(1)
+
+
+def click(d, wait=150):
+    d.c.call("mod_cmd", name="pcs_rel", args="0 0 1")
+    d.wait(4)
+    d.c.call("mod_cmd", name="pcs_rel", args="0 0 0")
+    d.wait(wait)
+
+
+def row(d, target):
+    for _ in range(40):
+        at = pcs(d)["row"]
+        if at == target:
+            return
+        key(d, "Down" if at < target else "Up", 4)
+
+
+def check():
+    results = []
+
+    def expect(name, ok, seen=""):
+        results.append((name, bool(ok)))
+        print("PASS" if ok else "FAIL", name, "" if ok else "saw: %s" % (seen,), flush=True)
+
+    def saved():
+        path = GAME / "settings.toml"
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    proc, d = start()
+    try:
+        title_menu(d)
+        d.shot(str(SHOTS / "title.png"))
+        expect("pad is in port 1 with default settings", u16(d, PORT_TYPE) == 0)
+        move(d, 256, 120)
+        expect("mouse motion plugs in the PS1 Mouse", u16(d, PORT_TYPE) == 1)
+        key(d, "Down")
+        expect("a bound key brings the pad back", u16(d, PORT_TYPE) == 0)
+        move(d, 256, 120)
+        click(d)
+        expect("a mouse click opens the title Options", pcs(d)["options"] == 1, pcs(d))
+        d.c.call("mod_cmd", name="pcs_mouse", args="256 164 move")
+        d.wait(4)
+        d.c.call("mod_cmd", name="pcs_mouse", args="256 164 left")
+        d.wait(40)
+        d.shot(str(SHOTS / "pc-settings.png"))
+        expect("a mouse click opens PC SETTINGS", pcs(d)["open"] == 1, pcs(d))
+        fonts = json.loads(d.c.call("mod_cmd", name="pcs_fontcheck")["reply"])
+        expect("the game's fonts can draw every label", fonts["ok"], fonts)
+
+        row(d, 0); key(d, "Return", 12)                       # Display
+        for r in (5, 6, 7):                                   # Smoothing, TV Look, Scanlines
+            row(d, r); key(d, "Right")
+        d.wait(20)
+        expect("Display changes are saved", "crt_filter" in saved() and "antialiasing" in saved(), saved())
+        row(d, 9); key(d, "Return"); key(d, "Return", 28)     # Defaults, confirm
+        expect("Display defaults are saved", "crt_filter" not in saved() and "antialiasing" not in saved(), saved())
+        key(d, "Escape", 12)
+        row(d, 2); key(d, "Return", 12)                       # Performance
+        row(d, 1); key(d, "Right", 18); key(d, "Escape", 12)  # Renderer: Software
+        row(d, 4); key(d, "Return", 12)                       # Controls
+        row(d, 2); key(d, "Right", 28)                        # Deadzone
+        d.shot(str(SHOTS / "controls.png"))
+        expect("Deadzone leaves the input device alone", "p1_deadzone" in saved() and "p1_device" not in saved(), saved())
+        expect("a pending renderer survives a Controls change", '"software"' in saved(), saved())
+    finally:
+        stop(d)
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    bad = [n for n, ok in results if not ok]
+    commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    with open(WORK / "results.log", "a", encoding="utf-8") as log:
+        log.write("%s %s %d/%d passed%s\n" % (time.strftime("%Y-%m-%d %H:%M"), commit, len(results) - len(bad),
+                                             len(results), "; FAILED: " + "; ".join(bad) if bad else ""))
+    print("%d/%d passed" % (len(results) - len(bad), len(results)))
+    return 1 if bad else 0
+
+
+def pacing(folder):
+    with open(Path(folder) / "telemetry.csv", newline="") as f:
+        rows = [(int(r["host_elapsed_us"]) / 1e6, int(r["host_presents"])) for r in csv.DictReader(f)]
+    first = 0
+    for i, (t, presents) in enumerate(rows):
+        t0, p0 = rows[first]
+        if t - t0 >= 10:
+            print("%5.0f s  %5.1f ticks/s  %5.1f pictures/s" % (t0, (i - first) / (t - t0), (presents - p0) / (t - t0)))
+            first = i
+    return 0
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "build":
+        sys.exit(build())
+    if cmd == "check":
+        sys.exit(check())
+    if cmd == "start":
+        print("running, pid", start()[0].pid)
+    elif cmd == "stop":
+        stop()
+    elif cmd == "pacing" and len(sys.argv) == 3:
+        sys.exit(pacing(sys.argv[2]))
+    else:
+        sys.exit(__doc__)

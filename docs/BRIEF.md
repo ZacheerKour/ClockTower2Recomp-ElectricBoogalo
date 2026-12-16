@@ -1,0 +1,60 @@
+# Brief: Clock Tower II port
+
+What a new session needs to pick up as the same developer. Rewrite it at each
+handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
+
+## How the port works
+
+- `psxrecomp` translates the disc's MIPS code to C at build time and supplies the PS1
+  hardware. The main executable runs as native code. The title and in-game modules are
+  loaded at run time to about `0x80072000` and run in the interpreter, so every hook
+  there first checks that its module is resident.
+- `src/pcsettings` is our menu: hooks on the title Options and the Pause Menu, drawn
+  with the game's own functions. It edits the port's settings files, never the memory
+  card. Map of the files: top of `pcs.h`. Addresses: `OPTIONS_MENU_RE.md`,
+  `PAUSE_MENU_RE.md`.
+- Input: port 1 is a pad seat (keyboard plus any controller). `pcs_input_port_tick`
+  plugs in a PS1 Mouse when the mouse moves and the pad again on a key or pad press.
+  Title Options and Pause always keep the pad; our hooks drive those from the mouse.
+- There are two launchers. `Play.exe` (`tools/bootstrap.cpp`) runs `quick_start.ps1`
+  and starts the game itself. `ClockTower2.exe` (`launcher/`) is only used by packaged
+  releases or by running the script by hand.
+
+## Goals (2026-12-16)
+
+| Goal | Status | Next gap |
+|---|---|---|
+| G1 60 fps | Fail: gameplay shows 30 pictures per 60 ticks (recorded sessions, RTX 4070 SUPER) | `ct2-aww.1`: choose and prove a route |
+| G2 Settings menu | Partial: `devtest.py check` 10/10 | screen modes in a visible window, aspect row |
+| G3 Launcher | Partial: reviewed, nothing fixed yet | `ct2-7zx.1`, `.2`, `.3` |
+| G4 Playtest-ready | Partial | playtest guide, clean clone, saves, sound |
+| G5 GitHub-ready | Partial: guard found only `Play.exe` (no game data) | CI, third-party licences |
+
+## Decisions by the owner
+
+- The mouse must work in gameplay and the game's own menus by default.
+- Sessions keep going on their own and chain; testing is local and repeatable.
+- Waiting for an answer: pushing to GitHub, whether to offer widescreen.
+
+## Testing
+
+- `python tools/devtest.py build`, then `check`. Results build up in
+  `build/devtest/results.log`; captures and logs are beside it. It uses its own saves.
+- `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
+- `python tools/exe_dis.py` reads code in the main executable.
+- Needs a person: real mouse capture (Ctrl+F10, Alt+Tab), mouse play in a scene,
+  screen mode changes, how it feels.
+
+## Dead ends
+
+- Mouse in port 2: the game's pointer reads port 1's type only.
+- `p1_device = "mouse"`: the engine then ignores keyboard and pads, so those players
+  cannot leave the title screen.
+- `0x8006F49C` as the frame limiter: it stays 60 in 30 fps cutscenes.
+- The engine's old interpolation switches: rejected at this commit. See
+  `psxrecomp/docs/FRAME_GENERATION.md`; it needs scene data written for this title.
+- Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
+
+## Next step
+
+`ct2-7zx.1`: a failed or interrupted disc unpack is reused forever. Then `.2` and `.3`.
