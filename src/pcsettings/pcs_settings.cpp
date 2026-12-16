@@ -16,6 +16,7 @@
 #include "psx_keybinds.h"
 #include "psx_menu_host.h"
 #include "psx_sdl.h"
+#include "render_thread.h"
 #if defined(RECOMP_LAUNCHER) && defined(__has_include)
 #if __has_include("recomp_launcher.h")
 #include "recomp_launcher.h"
@@ -98,8 +99,8 @@ const char* const kAaIds[] = {"off", "fxaa", "fxaa_hq"};
 const char* const kRendererCaps[] = {"OPENGL", "SOFTWARE", "VULKAN"};
 const char* const kRendererText[] = {"OpenGL", "Software", "Vulkan"};
 const int kRendererValues[] = {1, 0, 2};
-const char* const kDeviceCaps[] = {"KEYBOARD", "CONTROLLER", "MOUSE"};
-const char* const kDeviceText[] = {"Keyboard", "Controller", "Mouse"};
+const char* const kDeviceCaps[] = {"KEYBOARD", "CONTROLLER"};
+const char* const kDeviceText[] = {"Keyboard", "Controller"};
 
 /* ---- registry ---------------------------------------------------------------- */
 enum Store { ST_VIDEO, ST_EXTRA, ST_TYPED, ST_LAUNCHER };
@@ -146,10 +147,10 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* VOLUME */            SLIDER(0, 100, 5, 100, 0, nullptr),
     /* ENHANCED_AUDIO */    TOGGLE(0, 1, "audio.spu_hq"),
     /* AUDIO_BUFFER */      SLIDER(30, 500, 10, 180, 1, "audio.buffer_ms"),
-    /* INPUT_DEVICE */      CHOICE(kDeviceCaps, kDeviceText, 2, 0, nullptr),
+    /* INPUT_DEVICE */      CHOICE(kDeviceCaps, kDeviceText, 0, 0, nullptr),
     /* DEADZONE */          SLIDER(0, 100, 5, 10, 0, nullptr),
-    /* MOUSE_SPEED */       SLIDER(5, 400, 5, 100, 1, nullptr),
-    /* MOUSE_CAPTURE */     TOGGLE(1, 1, nullptr),
+    /* MOUSE_SPEED */       SLIDER(5, 400, 5, 100, 0, nullptr),
+    /* MOUSE_CAPTURE */     TOGGLE(1, 0, nullptr),
     /* REWIND */            TOGGLE(0, 1, "video.rewind"),
 };
 
@@ -277,9 +278,8 @@ int read_saved(int id, const UserSettings& s) {
     case PCS_S_AUDIO_BUFFER: return v.empty() ? sp.def : std::clamp(std::atoi(v.c_str()), 30, 500);
     case PCS_S_INPUT_DEVICE:
         if (!s.has_p_device[0] || s.p_device[0].empty()) return sp.def;
-        if (s.p_device[0] == "keyboard") return 0;
-        if (s.p_device[0] == "mouse") return 2;
-        return 1;
+        /* "mouse": a mouse-only seat from an earlier build. */
+        return s.p_device[0] == "keyboard" || s.p_device[0] == "mouse" ? 0 : 1;
     case PCS_S_DEADZONE:
         return s.has_p_deadzone[0] ? std::clamp((s.p_deadzone[0] * 100 + 16383) / 32767, 0, 100) : sp.def;
     case PCS_S_MOUSE_SPEED:
@@ -336,12 +336,10 @@ void write_saved(int id, int value, UserSettings& s) {
     case PCS_S_PRESENT_THREAD: s.has_present_thread = !reset; s.present_thread = value > 0; return;
     case PCS_S_FAST_BOOT: s.has_fast_boot = !reset; s.fast_boot = value > 0; return;
     case PCS_S_VOLUME: s.has_volume = !reset; s.volume = reset ? 100 : value; return;
-    case PCS_S_INPUT_DEVICE: {
+    case PCS_S_INPUT_DEVICE:
         s.has_p_device[0] = !reset;
-        const int v = reset ? sp.def : value;
-        s.p_device[0] = v == 0 ? "keyboard" : v == 1 ? "gamepad" : "mouse";
+        s.p_device[0] = (reset ? sp.def : value) == 0 ? "keyboard" : "gamepad";
         return;
-    }
     case PCS_S_DEADZONE:
         s.has_p_deadzone[0] = !reset;
         s.p_deadzone[0] = (reset ? sp.def : value) * 32767 / 100;
@@ -721,18 +719,7 @@ int pcs_setting_set(int id, int value) {
     case PCS_S_ANTIALIAS: live = h != nullptr; g_aa_post = live; break;
     case PCS_S_DITHERING: live = h != nullptr; g_dither_post = live; break;
     case PCS_S_VOLUME: break;
-    case PCS_S_INPUT_DEVICE:
-        /* The runtime's overlay apply only switches between keyboard and
-         * controller; a PS1 Mouse seat is saved to settings.toml and applied
-         * at the next start. */
-#if defined(PCS_HAS_LAUNCHER_ABI)
-        live = value != 2 && h && h->launcher_settings_get && h->launcher_settings_apply;
-#else
-        live = false;
-#endif
-        g_launcher_post = live;
-        break;
-    case PCS_S_DEADZONE:
+    case PCS_S_INPUT_DEVICE: case PCS_S_DEADZONE:
 #if defined(PCS_HAS_LAUNCHER_ABI)
         live = h && h->launcher_settings_get && h->launcher_settings_apply;
 #else
@@ -756,8 +743,6 @@ int pcs_setting_set(int id, int value) {
 }
 
 void pcs_settings_reset(const int* ids, int count) {
-    UserSettings s = load();
-    if (s.parse_error) return;
     std::vector<int> restart_resets;
     for (int i = 0; i < count; ++i) {
         const int id = ids[i];
@@ -781,12 +766,14 @@ void pcs_settings_reset(const int* ids, int count) {
                     }
                 }
             }
-            s = load();
             continue;
         }
-        write_saved(id, -1, s);
         restart_resets.push_back(id);
     }
+    /* After the live rows: each of those saves the file itself. */
+    UserSettings s = load();
+    if (s.parse_error) return;
+    for (int id : restart_resets) write_saved(id, -1, s);
     if (!restart_resets.empty() && save(s)) {
         for (int id : restart_resets) {
             g_value[id] = spec_default(id);
@@ -906,8 +893,16 @@ void pcs_settings_service(void) {
     }
     if (g_video_dirty) {
         g_video_dirty = false;
-        if (h && h->video_apply) (void)h->video_apply(&g_video);
-        else (void)psx_video_apply_live(&g_video);
+        /* A screen mode change resizes the window: like psx_debug_window_size,
+         * keep the render thread off the drawable meanwhile. */
+        PsxHostVideoSettings cur{};
+        psx_video_current(&cur);
+        const bool sync = cur.fullscreen != g_video.fullscreen && !rt_held();
+        if (sync) rt_acquire("pcs_screen_mode");
+        const unsigned restart = h && h->video_apply ? h->video_apply(&g_video)
+                                                     : psx_video_apply_live(&g_video);
+        if (sync) rt_release();
+        if (restart & PSX_VIDEO_RESTART_RESOLUTION) g_pending[PCS_S_RESOLUTION] = true;
     }
     if (g_window_scale_post) {
         const int scale = g_window_scale_post;
@@ -937,9 +932,13 @@ void pcs_settings_service(void) {
     if (g_launcher_post && h && h->launcher_settings_get && h->launcher_settings_apply) {
         RecompLauncherCSettings ls{};
         h->launcher_settings_get(&ls);
-        /* Launcher sources: 0 none, 1 keyboard, 2 controller, 3 PS1 Mouse. */
-        ls.player_src[0] = g_value[PCS_S_INPUT_DEVICE] == 0 ? 1
-                          : g_value[PCS_S_INPUT_DEVICE] == 1 ? 2 : 3;
+        /* The apply saves every field it carries: send the saved choices for
+         * the restart-only ones, not what this session runs with. */
+        ls.renderer = g_video.renderer;
+        ls.render_thread = g_video.render_thread;
+        ls.present_thread = g_video.present_thread;
+        /* Launcher sources: 0 none, 1 keyboard, 2 controller. */
+        ls.player_src[0] = g_value[PCS_S_INPUT_DEVICE] == 0 ? 1 : 2;
         ls.deadzone[0] = g_value[PCS_S_DEADZONE];
         ls.volume = g_value[PCS_S_VOLUME];
         (void)h->launcher_settings_apply(&ls);

@@ -593,13 +593,16 @@ static int frame_hook(struct CPUState *cpu, uint32_t address) {
 }
 
 /* ---- plugin glue -------------------------------------------------------------- */
+int pcs_pause_running(void) {
+    return s_active && s_frame - s_dispatch_frame <= POINTER_GAP && pause_resident();
+}
+
 void pcs_pause_vblank(void) {
     ++s_frame;
     /* A pause screen draws the game's own pointer, which follows the mouse:
      * hide the desktop cursor over it (not with a PlayStation mouse, whose
      * pointer the runtime captures). */
-    const int pause_running = s_active && s_frame - s_dispatch_frame <= POINTER_GAP;
-    pcs_input_set_game_pointer(pause_running && pause_resident() && !rd16(G_PS_MOUSE));
+    pcs_input_set_game_pointer(pcs_pause_running() && !rd16(G_PS_MOUSE));
     /* The Pause Menu stopped running while the pages were open (the game
      * left the menu some other way): drop the pages. The game's own close
      * destroys the window in our slot. */

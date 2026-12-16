@@ -155,6 +155,13 @@ int  pcs_input_pointer(int *x, int *y);
 void pcs_input_display(int *w, int *h);
 /* Moved since the last call (hover should follow the pointer only then). */
 int  pcs_input_pointer_moved(void);
+/* Port 1 is a pad until the host mouse moves in a scene only the game's own
+ * PlayStation Mouse support covers; then a PS1 Mouse is plugged in, until the
+ * next key or pad press. pad_screen = 1 on the screens our hooks drive (title
+ * Options, the Pause Menu): those keep the pad. Once per VBlank. */
+void pcs_input_port_tick(int pad_screen);
+/* Test bench: a relative mouse event, as if the window had the focus. */
+void pcs_input_test_mouse(float dx, float dy, int buttons);
 /* Mouse clicks on the game's own screens while PC Settings is closed (the
  * game itself never sees host mouse buttons). 1 = left, 2 = right. */
 int  pcs_input_take_click(void);

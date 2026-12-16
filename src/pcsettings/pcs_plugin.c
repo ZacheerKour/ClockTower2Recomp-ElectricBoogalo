@@ -22,6 +22,8 @@ void pcs_pause_activate(void);
 void pcs_pause_vblank(void);
 void pcs_pause_status(char *out, int cap);
 void pcs_pause_reset(void);
+int pcs_pause_running(void);
+int pcs_title_options_open(void);
 
 static int s_settings_ready;
 
@@ -47,6 +49,7 @@ static void pcs_vblank(void) {
     pcs_title_vblank();
     pcs_pause_vblank();
     pcs_input_tick();
+    pcs_input_port_tick(pcs_title_options_open() || pcs_pause_running());
     pcs_settings_service();
 }
 
@@ -173,6 +176,19 @@ static int cmd_padstyle(const char *args, char *reply, int cap) {
     return 1;
 }
 
+/* "pcs_rel DX DY BUTTONS": relative mouse motion and held buttons (1 left,
+ * 2 right) for the PS1 Mouse. Test bench only. */
+static int cmd_rel(const char *args, char *reply, int cap) {
+    int dx = 0, dy = 0, buttons = 0;
+    if (!args || sscanf(args, "%d %d %d", &dx, &dy, &buttons) < 2) {
+        snprintf(reply, (size_t)cap, "{\"ok\":false}");
+        return 0;
+    }
+    pcs_input_test_mouse((float)dx, (float)dy, buttons);
+    snprintf(reply, (size_t)cap, "{\"ok\":true}");
+    return 1;
+}
+
 PSX_MOD_CONSTRUCTOR(ct2_register_pc_settings) {
     (void)psx_mod_register_activation_plugin("ct2.pc-settings", pcs_activate);
     (void)psx_mod_register_vblank_plugin("ct2.pc-settings", pcs_vblank);
@@ -182,5 +198,6 @@ PSX_MOD_CONSTRUCTOR(ct2_register_pc_settings) {
     (void)psx_mod_register_command("pcs_mouse", cmd_mouse);
     (void)psx_mod_register_command("pcs_fontcheck", cmd_fontcheck);
     (void)psx_mod_register_command("pcs_axis", cmd_axis);
+    (void)psx_mod_register_command("pcs_rel", cmd_rel);
     (void)psx_mod_register_command("pcs_padstyle", cmd_padstyle);
 }

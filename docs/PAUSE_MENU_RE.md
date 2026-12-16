@@ -90,9 +90,8 @@ and resets its trail. The d-pad moves it using the held word `0x8006f0ee`;
   the dispatcher's close path destroys if the game closes the menu) and hides
   the menu window with flag 1.
 * `0x80075c14` is wrapped so the host mouse drives the game's pointer, with
-  left click = Cross and right click = Circle, on every pause screen. When a
-  native PS1 Mouse seat is configured (`p1_device = "mouse"`, the default),
-  the game's mouse flag `0x8007314a` is set and this wrapper defers to the
-  game's own pointer and click handling instead (including Save/Load).
+  left click = Cross and right click = Circle, on every pause screen.
+  Port 1 is always a pad here (`pcs_input_port_tick`); only a seat set to
+  `p1_device = "mouse"` by hand leaves pointer and clicks to the game.
 * Our settings are saved only to our own files; the option byte `0x8006f090`
   and the memory card are never written by our code.

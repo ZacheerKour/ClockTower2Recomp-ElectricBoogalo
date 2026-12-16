@@ -24,6 +24,7 @@
 #include "psx_keybinds.h"
 #include "psx_menu_host.h"
 #include "psx_sdl.h"
+#include "sio.h"
 
 #include <atomic>
 #include <cmath>
@@ -64,6 +65,14 @@ float g_last_mx = -1e9f, g_last_my = -1e9f;
  * the mouse itself stayed still. */
 bool g_rebase = false;
 int g_click = 0, g_click_age = 0;
+
+/* Port 1 as a PS1 Mouse (pcs_input_port_tick). */
+bool g_port_mouse = false;
+bool g_pad_screen = true;       /* our hooks drive this screen: keep the pad */
+bool g_capture_wanted = true;   /* Ctrl+F10 */
+SDL_Window* g_captured = nullptr;   /* window we put in relative mode */
+float g_port_frac_x = 0.f, g_port_frac_y = 0.f, g_port_travel = 0.f;
+int g_port_buttons = 0;         /* bit 0 left, bit 1 right */
 
 /* The desktop cursor. A pause screen draws the game's own pointer, moved by
  * the mouse; showing both looks like two cursors. The flag comes from the
@@ -198,7 +207,67 @@ void update_pointer(SDL_WindowID id, float mx, float my) {
     }
 }
 
-/* Returns 1 when the event is consumed. */
+/* ---- PS1 Mouse in port 1 ---------------------------------------------------- */
+/* A seat the player set to a PS1 Mouse or GunCon is the runtime's own. */
+bool port_is_ours() { return g_port_mouse || sio_get_port_device(0) == SIO_DEVICE_PAD; }
+
+void port_release_capture() {
+    if (!g_captured) return;
+    SDL_SetWindowRelativeMouseMode(g_captured, false);
+    g_captured = nullptr;
+}
+
+void port_use_pad() {
+    if (!g_port_mouse) return;
+    g_port_mouse = false;
+    g_port_buttons = 0;
+    g_port_travel = 0.f;
+    sio_set_port_device(0, SIO_DEVICE_PAD);
+}
+
+void port_use_mouse() {
+    if (g_port_mouse) return;
+    g_port_mouse = true;
+    g_port_frac_x = g_port_frac_y = 0.f;
+    sio_set_port_device(0, SIO_DEVICE_MOUSE);
+}
+
+bool port_mouse_allowed() {
+    return !g_open && !g_guard && !g_pad_screen && port_is_ours() && !psx_host_ui_capture_active();
+}
+
+void port_motion(float dx, float dy) {
+    if (!port_mouse_allowed()) return;
+    if (!g_port_mouse) {
+        /* A nudged desk is not a choice of device. */
+        g_port_travel += std::fabs(dx) + std::fabs(dy);
+        if (g_port_travel < 12.f) return;
+        port_use_mouse();
+    }
+    const float speed = float(pcs_setting_get(PCS_S_MOUSE_SPEED)) / 100.f;
+    const float x = dx * speed + g_port_frac_x, y = dy * speed + g_port_frac_y;
+    g_port_frac_x = x - std::trunc(x);
+    g_port_frac_y = y - std::trunc(y);
+    sio_mouse_add_motion(0, int(x), int(y));
+}
+
+void port_button(int bit, bool down) {
+    if (down) {
+        if (!port_mouse_allowed()) return;
+        port_use_mouse();
+        g_port_buttons |= bit;
+        sio_mouse_latch_press(0, bit == 1, bit == 2);
+    } else {
+        g_port_buttons &= ~bit;
+    }
+    if (g_port_mouse) sio_set_mouse_buttons(0, g_port_buttons & 1, g_port_buttons & 2);
+}
+
+bool key_is_bound(SDL_Scancode sc) {
+    for (int b = 0; b < PCS_BTN_COUNT; ++b) if (bound(sc, b)) return true;
+    return false;
+}
+
 void sync_cursor() {
     const bool want_hidden = g_game_pointer.load(std::memory_order_relaxed);
     if (want_hidden && !g_cursor_hidden) {
@@ -214,6 +283,7 @@ void sync_cursor() {
     }
 }
 
+/* Returns 1 when the event is consumed. */
 int handle_event(const SDL_Event* ev) {
     sync_cursor();
     switch (ev->type) {
@@ -222,6 +292,8 @@ int handle_event(const SDL_Event* ev) {
         if (sc < SDL_SCANCODE_COUNT) g_key_down[sc] = true;
         if (ev->key.repeat) return g_open || g_guard;
         g_device = PCS_DEV_KEYBOARD;
+        if (sc == SDL_SCANCODE_F10 && (ev->key.mod & SDL_KMOD_CTRL)) g_capture_wanted = !g_capture_wanted;
+        else if (key_is_bound(sc)) port_use_pad();
         if (g_cap_kind >= 0) {
             if (sc == SDL_SCANCODE_ESCAPE) capture_done(-1);
             else if (g_cap_kind == 0) capture_done(pcs_binding_set_key(g_cap_bind, sc) ? 1 : -1);
@@ -244,6 +316,7 @@ int handle_event(const SDL_Event* ev) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
         ++g_pad_buttons_down;
         g_device = PCS_DEV_GAMEPAD;
+        port_use_pad();
         note_pad_style(ev->gbutton.which);
         if (g_cap_kind >= 0) {
             const char* token = pad_button_token(ev->gbutton.button);
@@ -292,6 +365,7 @@ int handle_event(const SDL_Event* ev) {
         if (next != state) {
             state = next;
             g_device = PCS_DEV_GAMEPAD;
+            if (next != 0) port_use_pad();
             if (next != 0 && g_open && g_cap_kind < 0) {
                 const int a = axis == SDL_GAMEPAD_AXIS_LEFTX ? (next < 0 ? PCS_IN_LEFT : PCS_IN_RIGHT)
                                                              : (next < 0 ? PCS_IN_UP : PCS_IN_DOWN);
@@ -307,6 +381,7 @@ int handle_event(const SDL_Event* ev) {
     case SDL_EVENT_MOUSE_MOTION:
         update_pointer(ev->motion.windowID, ev->motion.x, ev->motion.y);
         if (g_pointer_moved) g_device = PCS_DEV_MOUSE;
+        if (SDL_GetKeyboardFocus()) port_motion(ev->motion.xrel, ev->motion.yrel);
         return g_open;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         ++g_mouse_buttons_down;
@@ -325,11 +400,14 @@ int handle_event(const SDL_Event* ev) {
         if (b == SDL_BUTTON_LEFT || b == SDL_BUTTON_RIGHT) {
             g_click = b == SDL_BUTTON_LEFT ? 1 : 2;
             g_click_age = 0;
+            if (SDL_GetKeyboardFocus()) port_button(b == SDL_BUTTON_LEFT ? 1 : 2, true);
         }
         return g_guard;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (g_mouse_buttons_down > 0) --g_mouse_buttons_down;
+        if (ev->button.button == SDL_BUTTON_LEFT) port_button(1, false);
+        else if (ev->button.button == SDL_BUTTON_RIGHT) port_button(2, false);
         return g_open || g_guard;
     case SDL_EVENT_MOUSE_WHEEL:
         if (!g_open || g_cap_kind >= 0) return g_open;
@@ -349,6 +427,8 @@ int handle_event(const SDL_Event* ev) {
         std::memset(g_key_down, 0, sizeof g_key_down);
         g_pad_buttons_down = g_mouse_buttons_down = 0;
         g_stick_x = g_stick_y = 0;
+        g_port_buttons = 0;
+        if (g_port_mouse) sio_mouse_clear_input(0);
         g_repeat_dir = PCS_IN_NONE;
         g_q_head = g_q_tail = 0;
         if (g_cap_kind >= 0) capture_done(-1);
@@ -434,18 +514,40 @@ void pcs_input_tick(void) {
     if (g_click && ++g_click_age > 3) g_click = 0;
 }
 
+void pcs_input_port_tick(int pad_screen) {
+    g_pad_screen = pad_screen != 0;
+    if (g_port_mouse) {
+        if (port_mouse_allowed()) sio_set_port_device(0, SIO_DEVICE_MOUSE);   /* a hotplug re-asserts the pad */
+        else port_use_pad();
+    }
+    /* Hold the pointer only while it is the PS1 Mouse. */
+    SDL_Window* focus = SDL_GetKeyboardFocus();
+    const bool want = g_port_mouse && g_capture_wanted && focus && pcs_setting_get(PCS_S_MOUSE_CAPTURE);
+    if (want && !g_captured) {
+        if (SDL_SetWindowRelativeMouseMode(focus, true)) g_captured = focus;
+    }
+    else if (!want) port_release_capture();
+}
+
+void pcs_input_test_mouse(float dx, float dy, int buttons) {
+    if (dx || dy) port_motion(dx, dy);
+    for (int bit = 1; bit <= 2; ++bit)
+        if ((buttons ^ g_port_buttons) & bit) port_button(bit, (buttons & bit) != 0);
+}
+
 int pcs_input_last_device(void) { return g_device; }
 
 /* Test bench: device, release guard, keyboard focus (as a JSON fragment). */
 const char* pcs_input_debug(void) {
-    static char buf[160];
+    static char buf[192];
     int held = 0;
     for (bool d : g_key_down) held += d;
     std::snprintf(buf, sizeof buf,
                   "\"device\":%d,\"pad_style\":%d,\"guard\":%d,\"keys_held\":%d,"
-                  "\"pad_held\":%d,\"mouse_held\":%d,\"focus\":%d,\"attached\":%d",
+                  "\"pad_held\":%d,\"mouse_held\":%d,\"focus\":%d,\"attached\":%d,"
+                  "\"port_mouse\":%d",
                   g_device, g_pad_style, g_guard, held, g_pad_buttons_down,
-                  g_mouse_buttons_down, SDL_GetKeyboardFocus() != nullptr, g_attached);
+                  g_mouse_buttons_down, SDL_GetKeyboardFocus() != nullptr, g_attached, g_port_mouse);
     return buf;
 }
 int pcs_input_pad_style(void) { return g_pad_style; }

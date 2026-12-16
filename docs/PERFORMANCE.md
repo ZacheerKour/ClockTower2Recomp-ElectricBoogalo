@@ -1,6 +1,13 @@
-# Performance: 60 fps at any resolution
+# Performance: full speed at any resolution
 
-The game itself runs at 60 fps (NTSC, 59.94 Hz). The recompiled game code is
+**Gameplay is 30 fps, not 60.** The console clock runs at 60 Hz (NTSC, 59.94 Hz)
+and menus draw a new picture every tick, but gameplay and real-time cutscenes
+draw one every second tick. Recorded play sessions on an RTX 4070 SUPER
+(Windows, OpenGL, 1280x960, 8x, December 2026) show 60 ticks and 30 presented
+pictures a second throughout gameplay. The "fps" column below counts console
+ticks, so 59.9 there means full speed, not 60 new pictures a second.
+
+The recompiled game code is
 cheap: the game thread costs about 0.2 ms per frame on average in an optimized
 build. What decides whether the port holds 60 fps is the **GPU**: the render
 scale (how many pixels each PS1 frame is drawn at) and the size of the screen

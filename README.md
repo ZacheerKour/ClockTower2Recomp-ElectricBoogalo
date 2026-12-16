@@ -78,14 +78,12 @@ Start `build/quick/ClockTower2`. It looks for your copy of the game and starts i
 * It remembers your disc and fullscreen choice in `launcher.ini` next to it.
   It never reads or writes your game saves.
 
-In the game, player 1 uses a **PlayStation Mouse** by default: move the
-pointer to look around, left click to interact/confirm, and right click to open
-the Pause Menu or go back. The game's built-in mouse support also drives its
-Save/Load screens. To use the keyboard or a controller instead, choose a pad
-**Type** and its **Input** in the launcher, or use **PC Settings > Controls >
-Player 1 Uses**; both are saved, and a mouse/keyboard/controller switch applies
-after restarting the game. PS1 Mouse speed and pointer capture are under
-**PC Settings > Controls**. Ctrl+F10 releases or recaptures the mouse.
+In the game, the keyboard, any controller and the mouse all work from the
+start. Move the mouse and the game's own **PlayStation Mouse** support takes
+over: left click to interact/confirm, right click to open the Pause Menu or go
+back. Press a bound key or a controller button and the pad is back. Mouse speed
+and pointer capture are under **PC Settings > Controls** and apply at once.
+Ctrl+F10 releases or recaptures the mouse.
 
 From a terminal: `ClockTower2 --list` prints what it finds, `--search <folder>`
 adds a folder (`--no-default-search` skips the usual ones), and anything after
@@ -96,7 +94,8 @@ Screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md#launcher).
 
 ## Performance
 
-The game runs at 60 fps. The render thread is on by default. If your GPU can't
+Menus run at 60 fps. Gameplay and real-time cutscenes draw **30 new pictures a
+second**, as the original does; the port does not raise that yet. The render thread is on by default. If your GPU can't
 hold 60 fps at the default 4x render scale, set **PC Settings > Graphics >
 Render Scale** to **Automatic**. It draws at your screen's resolution and
 lowers the scale, down to the original 1x, whenever a frame would be late.

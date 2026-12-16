@@ -65,9 +65,10 @@ Every label drawn with this font must be checked against this set
 * Up/down delta helper: `0x80081f88` (returns -1/0/+1).
 * **PlayStation Mouse support is built in**: when the mouse flag at `0x8007314a` is
   set, `0x8007c888` hit-tests the pointer and returns the row under it. The port
-  presents a PS1 Mouse to player 1 by default (`game.toml [controller]
-  p1_device = "mouse"`), and PC Settings > Controls can switch between Mouse,
-  Keyboard and Controller; mouse changes apply at the next start.
+  plugs a PS1 Mouse into port 1 when the host mouse moves and the pad back in on
+  a key or pad press (`pcs_input_port_tick`). The game reads the type of port 1
+  (`0x8007314a`) on every poll; port 2's (`0x8007314c`) does not move the pointer.
+  This Options screen always gets the pad, and our hook drives it from the mouse.
 * Sound effects: `0x8004ceb4(sound, 0, 0x3f, 0x3f)` with separate sounds for
   toggle, confirm and back.
 
