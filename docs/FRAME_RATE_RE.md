@@ -75,6 +75,11 @@ are. See `docs/BRIEF.md` for how far it is.
 9. Cuts and jumps: when more than half the vertices would move over 14 pixels, the camera has
    cut, and the newer picture is used unmoved. One object that moves over 200 units in the room
    (camera taken out, `0x8006F7E8`) was put elsewhere and is left unmoved by itself.
+10. Lines: above 1x the renderer covers both end pixels, at 1x it leaves out the last one.
+11. With Wobble Fix or perspective texturing on, vertices lie between pixels. Their exact position
+   and depth are asked by packet address (`pgxp_get_precise_vertex`, `gte_precision_load_word`)
+   right after the game's own draw. Mipmaps together with Wobble Fix are not copied: the
+   presentation API has no mipmap filter.
 
 Measured over the opening cutscenes (6726 pictures): at the 12 cuts half the vertices move 20
 pixels or more, at all others under 12. Objects that run cover up to 76 units per picture; the

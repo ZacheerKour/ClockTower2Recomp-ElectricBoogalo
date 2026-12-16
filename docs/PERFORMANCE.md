@@ -1,10 +1,12 @@
 # Performance: full speed at any resolution
 
-**Gameplay is 30 fps, not 60.** The console clock runs at 60 Hz (NTSC, 59.94 Hz)
-and menus draw a new picture every tick, but gameplay and real-time cutscenes
-draw one every second tick. Recorded play sessions on an RTX 4070 SUPER
-(Windows, OpenGL, 1280x960, 8x, December 2026) show 60 ticks and 30 presented
-pictures a second throughout gameplay. The "fps" column below counts console
+**Gameplay shows 60 pictures a second; the game itself makes 30.** The console clock
+runs at 60 Hz (NTSC, 59.94 Hz), and the game draws gameplay and real-time cutscenes
+every second tick. Smooth Motion draws the picture half-way between each two, with no
+added delay. Measured on an RTX 4070 SUPER (Windows, OpenGL, December 2026) by script, in
+the opening cutscenes and three rooms: 60 different pictures a second, 30 game steps, right
+speed. Camera cuts get no half-way picture. Not measured yet: chases, later chapters, other
+graphics cards. The "fps" column below counts console
 ticks, so 59.9 there means full speed, not 60 new pictures a second.
 
 The recompiled game code is

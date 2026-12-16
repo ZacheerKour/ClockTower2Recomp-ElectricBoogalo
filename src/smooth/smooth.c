@@ -13,6 +13,7 @@
 #include "gpu_primitive_reject.h"
 #include "gpu_render.h"
 #include "mod_plugins.h"
+#include "pgxp.h"
 #include "presentation_gpu.h"
 #include "../../psxrecomp/runtime/src/gpu_uv.h"
 #include "../pcsettings/pcs.h"
@@ -24,6 +25,9 @@
 #include <string.h>
 
 #define PLUGIN "ct2.smooth"
+
+/* psxrecomp/runtime/src/gte.cpp; no header has it */
+extern int gte_precision_load_word(uint32_t addr, uint32_t packed, int32_t *x16, int32_t *y16, uint16_t *z);
 
 /* Main executable */
 #define GS_SORT_UNIT 0x80023CCCu  /* GsSortUnit(unit, ot, scratch) */
@@ -223,11 +227,13 @@ typedef struct Draw {
     int offset_x, offset_y, clip[4];
     uint32_t mode, window, mask;
     const Unit *unit;
+    uint32_t packet;            /* address of the command being drawn */
     double total_move;
     int failed;
 } Draw;
 
-typedef struct Corner { int x, y, u, v; uint32_t color; double dx, dy; } Corner;
+/* z: depth for perspective texturing, 0 = none. dz: how much nearer or farther half-way is. */
+typedef struct Corner { int x, y, u, v; uint32_t color; double dx, dy, z, dz; int precise; } Corner;
 
 static const Unit *unit_of(const Picture *p, uint32_t packet) {
     int lo = 0, hi = p->units;
@@ -251,7 +257,7 @@ static void screen(const Matrix *m, const double p[3], double *x, double *y) {
 
 /* From where a vertex was to where it is, in the camera's space: half of it is how far the
  * half-way picture moves it back on the screen. */
-static void half_back(const Matrix *now, const Matrix *old, const int16_t v[3], double *dx, double *dy) {
+static void half_back(const Matrix *now, const Matrix *old, const int16_t v[3], double *dx, double *dy, double *dz) {
     double a[3], b[3], x0, y0, x1, y1;
     view(now, v, a);
     view(old, v, b);
@@ -260,6 +266,7 @@ static void half_back(const Matrix *now, const Matrix *old, const int16_t v[3], 
     screen(now, b, &x1, &y1);
     *dx = x1 - x0;
     *dy = y1 - y0;
+    *dz = b[2] - a[2];
 }
 
 /* Finds which vertices a polygon was made from, by the screen positions the
@@ -310,8 +317,11 @@ static void move_back(Draw *d, Corner *c, const uint32_t *xy, int n) {
     for (int i = 0; i < n; i++) {
         const Vertex *v = &p->vert[found[i][best[i]]];
         const Matrix *now = &p->matrix[v->matrix];
-        half_back(now, &s_before->matrix[now->previous], v->v, &c[i].dx, &c[i].dy);
-        d->total_move += fabs(c[i].dx) + fabs(c[i].dy);
+        double dx, dy;
+        half_back(now, &s_before->matrix[now->previous], v->v, &dx, &dy, &c[i].dz);
+        c[i].dx += dx;
+        c[i].dy += dy;
+        d->total_move += fabs(dx) + fabs(dy);
     }
 }
 
@@ -334,6 +344,12 @@ static void triangle(Draw *d, const PsxPresentationMaterial *m, const Corner *c,
     t->resource = s->materials - 1;
     t->flags = PSX_PRESENTATION_AFFINE_UV;
     const int corner[3] = {a, b, e};
+    double near = 0;            /* stays 0 unless all three depths are known */
+    for (int i = 0; i < 3; i++) {
+        const double z = c[corner[i]].z > 0 ? fmax(c[corner[i]].z + c[corner[i]].dz, 1) : 0;
+        near = z <= 0 || (i && near <= 0) ? 0 : i ? fmin(near, z) : z;
+    }
+    if (near > 0) t->flags = 0;
     const int textured = (m->flags & PSX_PRESENTATION_TEXTURED) != 0;
     const int accurate = gl_renderer_accurate_blending();
     for (int i = 0; i < 3; i++) {
@@ -341,6 +357,7 @@ static void triangle(Draw *d, const PsxPresentationMaterial *m, const Corner *c,
         PsxPresentationDrawVertex *v = &t->vertices[i];
         v->x = k->x + k->dx + d->offset_x;
         v->y = k->y + k->dy + d->offset_y;
+        if (near > 0) v->reciprocal_z = near / fmax(k->z + k->dz, 1);
         v->color[3] = 1;
         for (int j = 0; j < 3; j++) {
             const int value = (k->color >> (8 * j)) & 255;
@@ -353,7 +370,8 @@ static void triangle(Draw *d, const PsxPresentationMaterial *m, const Corner *c,
 static void textured_triangle(Draw *d, PsxPresentationMaterial m, const Corner *c, int a, int b, int e) {
     const int xs[3] = {c[a].x, c[b].x, c[e].x}, ys[3] = {c[a].y, c[b].y, c[e].y};
     int us[3] = {c[a].u, c[b].u, c[e].u}, vs[3] = {c[a].v, c[b].v, c[e].v}, lim[4];
-    psx_uv_tri_center_sample(xs, ys, us, vs, 0, lim);
+    psx_uv_tri_center_sample(xs, ys, us, vs, c[a].z > 0 && c[b].z > 0 && c[e].z > 0, lim);
+    if (gr_texture_filter() == 2 && (c[a].precise || c[b].precise || c[e].precise)) m.filter = 2;
     for (int i = 0; i < 4; i++) m.uv_limits[i] = (uint16_t)lim[i];
     triangle(d, &m, c, a, b, e, us, vs);
 }
@@ -383,18 +401,39 @@ static void set_texture(PsxPresentationMaterial *m, const Draw *d, uint32_t clut
     m->filter = (uint8_t)(filter == 2 ? 0 : filter);    /* as the renderer does without precise vertices */
 }
 
+/* With Wobble Fix or perspective texturing on, the renderer draws a vertex where the GTE really put it,
+ * between pixels. Ask it for the same position and depth. Returns 1 when that is exact. */
+static int precise_corner(Corner *c, uint32_t address, uint32_t xy) {
+    int32_t x, y;
+    uint16_t z = 0;
+    const int geometry = gte_geometry_correction_enabled(), texture = gpu_texture_correction_enabled();
+    if (!geometry && !texture) return 0;
+    const int source = pgxp_get_precise_vertex(address, xy, c->x, c->y, &x, &y, &z);
+    if (geometry && source != PGXP_SRC_NATIVE) {
+        c->dx = x / 65536.0 - c->x;
+        c->dy = y / 65536.0 - c->y;
+        c->precise = 1;
+    }
+    if (texture && gte_precision_load_word(address, xy, NULL, NULL, &z) && z) {
+        const float full = z == 65535u ? pgxp_get_unclamped_depth(address, xy) : 0;
+        c->z = full > 0 ? full : z;
+    }
+    return source == PGXP_SRC_DATAFLOW;
+}
+
 static void polygon(Draw *d, const uint32_t *w) {
     const uint32_t op = w[0] >> 24;
     const int n = op & 8 ? 4 : 3, textured = op & 4, shaded = op & 16;
     Corner c[4];
     uint32_t xy[4], clut = 0;
-    int px[4], py[4], at = 0;
+    int px[4], py[4], at = 0, exact = 0;
     memset(c, 0, sizeof c);
     for (int i = 0; i < n; i++) {
         c[i].color = shaded || !i ? w[at++] & 0xFFFFFF : c[0].color;
         xy[i] = w[at++];
         px[i] = c[i].x = sign11(xy[i]);
         py[i] = c[i].y = sign11(xy[i] >> 16);
+        exact += precise_corner(&c[i], d->packet + 4u * (uint32_t)(at - 1), xy[i]);
         if (textured) {
             c[i].u = w[at] & 255;
             c[i].v = (w[at] >> 8) & 255;
@@ -416,7 +455,7 @@ static void polygon(Draw *d, const uint32_t *w) {
         return;
     }
     set_texture(&m, d, clut, op & 1);
-    if (n == 4 && !shaded && c[0].y == c[1].y && c[2].y == c[3].y && c[0].x == c[2].x && c[1].x == c[3].x &&
+    if (n == 4 && !shaded && exact < 4 && c[0].y == c[1].y && c[2].y == c[3].y && c[0].x == c[2].x && c[1].x == c[3].x &&
         c[0].u == c[2].u && c[1].u == c[3].u && c[0].v == c[1].v && c[2].v == c[3].v &&
         c[0].x != c[1].x && c[0].y != c[2].y) {
         const int l = c[0].x > c[1].x, t = c[0].y > c[2].y ? 2 : 0;
@@ -549,6 +588,7 @@ static void draw_list(Draw *d, uint32_t address) {
         d->unit = words ? unit_of(s_now, address) : NULL;
         for (int i = 0; i < words && !d->failed;) {
             const int size = gpu_gp0_command_word_count((uint8_t)(w[i] >> 24));
+            d->packet = address + 4 + 4u * (uint32_t)i;
             command(d, &w[i]);
             i += size > 0 ? size : 1;
         }
@@ -580,9 +620,9 @@ static void drop_jumps(void) {
     int all = 0, far = 0;
     for (int i = 0; i < p->verts; i++) {
         const Matrix *m = &p->matrix[p->vert[i].matrix];
-        double dx, dy;
+        double dx, dy, dz;
         if (m->previous < 0) continue;
-        half_back(m, &s_before->matrix[m->previous], p->vert[i].v, &dx, &dy);
+        half_back(m, &s_before->matrix[m->previous], p->vert[i].v, &dx, &dy, &dz);
         all++;
         far += fabs(dx) + fabs(dy) > CUT_PIXELS;
     }

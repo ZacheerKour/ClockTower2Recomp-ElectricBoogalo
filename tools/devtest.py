@@ -371,6 +371,7 @@ def check():
     stop(d)
     proc.wait(15)
     smooth_pictures(expect)
+    smooth_precise(expect)
     if os.name == "nt":
         screen_modes(expect, saved)
     return report(results)
@@ -426,6 +427,29 @@ def smooth_pictures(expect):
                ["%.1f" % x for x in steps])
     except (OSError, ValueError, TimeoutError) as e:
         expect("the smoothing checks run to the end", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def smooth_precise(expect):
+    """Wobble Fix and perspective texturing draw between pixels, so the half-way picture has to as well:
+    in a still room it is then the same as the game's own. Needs a game of its own, they apply at start."""
+    (GAME / "settings.toml").write_text("settings_format = 2\n[video]\ngeometry_correction = true\n"
+                                        "perspective_texturing = true\n", encoding="utf-8")
+    proc, d = start(keep=True)
+    try:
+        gameplay(d)
+        d.wait(60)
+        before, seen = smooth(d)["shown"], shown(d, 8)
+        off = max(apart(a, b, 8) for a, b in zip(seen, seen[1:]))
+        expect("a still room does not shimmer with Wobble Fix and perspective texturing",
+               off < 0.001 and smooth(d)["shown"] > before, (off, smooth(d)))
+    except (OSError, ValueError, TimeoutError) as e:
+        expect("the precise drawing check runs to the end", False, (e, proc.poll()))
     finally:
         stop(d)
         try:
@@ -497,7 +521,7 @@ if __name__ == "__main__":
     if cmd == "check":
         sys.exit(check())
     if cmd == "smooth":
-        sys.exit(report(one(smooth_pictures)))
+        sys.exit(report(one(smooth_pictures) + one(smooth_precise)))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":

@@ -99,8 +99,11 @@ Screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md#launcher).
 
 ## Performance
 
-Menus run at 60 fps. Gameplay and real-time cutscenes draw **30 new pictures a
-second**, as the original does; the port does not raise that yet. The render thread is on by default. If your GPU can't
+The game shows **60 different pictures a second**. In gameplay and real-time cutscenes
+the original draws 30; the port draws one half-way between each two, and the game still
+runs at its own speed. Turn it off under **PC Settings > Performance > Smooth Motion**.
+It needs the OpenGL renderer; the mouse pointer and movies keep the game's own rate.
+The render thread is on by default. If your GPU can't
 hold 60 fps at the default 4x render scale, set **PC Settings > Graphics >
 Render Scale** to **Automatic**. It draws at your screen's resolution and
 lowers the scale, down to the original 1x, whenever a frame would be late.
@@ -131,6 +134,7 @@ game. Our own code in this repository is MIT licensed (see `LICENSE`).
 The launcher's fonts, Cinzel and EB Garamond, are under the SIL Open Font
 License 1.1 (`launcher/fonts/OFL-*.txt`); `launcher/third_party/stb_truetype.h`
 is public domain or MIT, as you choose.
+Parts by other people and their licences: [THIRD_PARTY.md](THIRD_PARTY.md).
 PSXRecomp is licensed under the PolyForm Noncommercial License 1.0.0 with
 additional free-access permissions (see `psxrecomp/LICENSE` and
 `psxrecomp/PERMISSIONS.md`).
