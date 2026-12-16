@@ -51,8 +51,8 @@ enum { MAX_UNITS = 1024, MAX_MATRICES = 2048, MAX_VERTS = 32768, MAX_TRIS = 2457
 
 typedef struct Matrix { double r[9], t[3], h, ox, oy; int previous; } Matrix;
 typedef struct Unit {
-    uint32_t address, packets;
-    uint16_t use;               /* nth time this picture draws the unit */
+    uint32_t address, coord, packets;   /* objects can share a model: the game then swaps its coord */
+    uint16_t use;               /* nth time this picture draws the unit with that coord */
     uint8_t skin;               /* drawn from the shared skin array */
     int matrix, matrices;
     int vert, verts;            /* its own vertices; for a skin unit, its character's */
@@ -167,10 +167,11 @@ static void on_sort_unit(struct CPUState *cpu, uint32_t address) {
     memset(u, 0, sizeof *u);
     u->address = cpu->gpr[4];
     u->packets = psx_mod_read_word(NEXT_PACKET) & 0x1FFFFFu;
-    for (int i = 0; i < p->units; i++) u->use += p->unit[i].address == u->address;
+    u->coord = psx_mod_read_word(u->address);
+    for (int i = 0; i < p->units; i++) u->use += p->unit[i].address == u->address && p->unit[i].coord == u->coord;
     u->matrix = p->matrices;
     u->vert = p->verts;
-    u->skin = psx_mod_read_word(u->address) == 0;
+    u->skin = u->coord == 0;
     if (u->skin) {
         u->vert = s_skin_from;
         u->verts = p->verts - s_skin_from;
@@ -547,7 +548,7 @@ static void pair_matrices(void) {
                 const int at = k ? i - j : i + j;
                 if (at < 0 || at >= s_before->units) continue;
                 const Unit *q = &s_before->unit[at];
-                if (q->address == u->address && q->use == u->use) o = q;
+                if (q->address == u->address && q->coord == u->coord && q->use == u->use) o = q;
             }
         for (int j = 0; o && j < u->matrices && j < o->matrices; j++)
             p->matrix[u->matrix + j].previous = o->matrix + j;

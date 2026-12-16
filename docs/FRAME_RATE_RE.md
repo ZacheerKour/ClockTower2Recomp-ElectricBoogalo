@@ -66,7 +66,15 @@ are. See `docs/BRIEF.md` for how far it is.
    half - projected now), which keeps the PS1's rounding. 2D packets are used as they are.
 5. `psx_presentation_gpu_snapshot_async`, then `psx_presentation_gpu_render` in its callback.
    The provider returns that picture only when the older picture's buffer repeats.
-6. Any picture with a VRAM copy or polyline in its lists, or too much geometry, is left alone.
+6. Any picture with a polyline or a real VRAM copy in its lists, or too much geometry, is left
+   alone. Every list ends with a 2x512 copy of (0,0) onto itself, which does nothing (measured).
+7. The black bars are a clip area, not a drawing: FrameEnd calls PutDrawEnv (`0x8001DC7C`) between
+   the lists, so its DRAWENV is followed too.
+8. Objects can share a model (`0x8007DA2C`, `0x8007DE28` put their own coord in it before each
+   call), so a unit is matched by its address and coord.
+
+Measured at 1x in the hall: the redraw of the game's own picture has 0 of 50803 lit pixels more
+than two colour steps off. At 4x they differ only because the two are scaled down differently.
 
 Two things the headers suggest but which are **not** true here (read in the runtime source):
 

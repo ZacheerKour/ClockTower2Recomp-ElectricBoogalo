@@ -64,7 +64,15 @@ fs::path input_ini_path() { return exe_dir() / "input.ini"; }
 UserSettings load() { return PSXRecompV4::load_user_settings(settings_path()); }
 bool save(const UserSettings& s) {
     if (s.parse_error) return false;   /* never overwrite a file we could not read */
-    return PSXRecompV4::save_user_settings(settings_path(), s);
+    /* The engine writes in place; a crash or full disk half-way would lose every setting. */
+    fs::path part = settings_path();
+    part += ".part";
+    std::error_code ec;
+    /* Its result does not cover the final flush: on a full disk the file is there but empty. */
+    const bool written = PSXRecompV4::save_user_settings(part, s) && fs::file_size(part, ec) > 0 && !ec;
+    if (written) fs::rename(part, settings_path(), ec);
+    if (!written || ec) { std::error_code ignored; fs::remove(part, ignored); return false; }
+    return true;
 }
 
 const PsxMenuHost* host() { return static_cast<const PsxMenuHost*>(pcs_host()); }
