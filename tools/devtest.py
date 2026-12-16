@@ -79,9 +79,10 @@ def build():
     return code
 
 
-def start(shown=False):
+def start(shown=False, keep=False):
     """Stage a fresh copy with default settings and start it; returns (process, Driver).
-    shown: in a real window, on a Windows desktop the player does not see."""
+    shown: in a real window, on a Windows desktop the player does not see.
+    keep: the copy as the last run left it, with its settings."""
     try:
         Driver().frame()
         sys.exit("devtest: a game already answers on the debug port; run 'devtest.py stop' first")
@@ -90,14 +91,15 @@ def start(shown=False):
     exe = next((p for p in (BUILD / (NAME + ".exe"), BUILD / NAME) if p.is_file()), None)
     if not exe:
         sys.exit("devtest: no dev build; run 'devtest.py build' first")
-    shutil.rmtree(GAME, ignore_errors=True)
-    (GAME / "saves").mkdir(parents=True)
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    for item in (exe.name, NAME + ".execution.json", "psx_game_version.txt"):
-        shutil.copy2(BUILD / item, GAME)
-    for item in ("assets", "bios", "mods"):
-        shutil.copytree(BUILD / item, GAME / item, ignore=shutil.ignore_patterns("state.toml"))
-    shutil.copy2(ROOT / "game.toml", GAME)
+    if not keep:
+        shutil.rmtree(GAME, ignore_errors=True)
+        (GAME / "saves").mkdir(parents=True)
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        for item in (exe.name, NAME + ".execution.json", "psx_game_version.txt"):
+            shutil.copy2(BUILD / item, GAME)
+        for item in ("assets", "bios", "mods"):
+            shutil.copytree(BUILD / item, GAME / item, ignore=shutil.ignore_patterns("state.toml"))
+        shutil.copy2(ROOT / "game.toml", GAME)
     with open(GAME / "run.log", "w") as log:
         args = [str(GAME / exe.name), "--no-launcher", "--game", "game.toml", "--disc", str(disc()),
                 "--memcard-dir", str(GAME / "saves")]
@@ -318,10 +320,10 @@ def check():
         row(d, 2); key(d, "Return", 12)                       # Performance
         row(d, 4); key(d, "Right", 12)                        # Smooth Motion: Off
         d.shot(str(SHOTS / "performance.png"))
-        expect("Smooth Motion can be turned off live and is saved",
-               "frame_interpolation_fps = 30" in saved() and smooth(d)["mode"] == 0, (smooth(d), saved()))
+        expect("Smooth Motion can be turned off live", smooth(d)["mode"] == 0, smooth(d))
         key(d, "Right", 12)
-        expect("and on again", "frame_interpolation_fps" not in saved() and smooth(d)["mode"] == 1, (smooth(d), saved()))
+        expect("and on again", smooth(d)["mode"] == 1, smooth(d))
+        key(d, "Right", 12)
         row(d, 1); key(d, "Right", 18); key(d, "Escape", 12)  # Renderer: Software
         row(d, 4); key(d, "Return", 12)                       # Controls
         row(d, 2); key(d, "Right", 28)                        # Deadzone
@@ -334,6 +336,11 @@ def check():
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+    proc, d = start(keep=True)
+    d.wait(60)
+    expect("Smooth Motion is still off at the next start", smooth(d)["mode"] == 0, smooth(d))
+    stop(d)
+    proc.wait(15)
     smooth_pictures(expect)
     if os.name == "nt":
         screen_modes(expect, saved)

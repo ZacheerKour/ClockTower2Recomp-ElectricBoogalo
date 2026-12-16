@@ -18,6 +18,13 @@ group = "Port"
 default_enabled = true
 hidden = true
 
+[[option]]
+feature = "smooth"
+id = "on"
+label = "Show 60 pictures per second"
+type = "boolean"
+default = "true"
+
 [[plugin]]
 feature = "smooth"
 id = "ct2.smooth"

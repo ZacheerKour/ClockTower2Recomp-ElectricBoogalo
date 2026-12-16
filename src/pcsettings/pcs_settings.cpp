@@ -13,6 +13,7 @@
 #include "host_osd.h"
 #include "host_overlay.h"
 #include "internal_resolution.h"
+#include "mod_plugins.h"
 #include "psx_keybinds.h"
 #include "psx_menu_host.h"
 #include "psx_sdl.h"
@@ -142,7 +143,7 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* RENDERER */          CHOICE(kRendererCaps, kRendererText, 0, 1, nullptr),
     /* RENDER_THREAD */     TOGGLE(1, 1, nullptr),   /* game.toml [video] render_thread = true */
     /* PRESENT_THREAD */    TOGGLE(0, 1, nullptr),
-    /* SMOOTH */            TOGGLE(1, 0, nullptr),   /* [video] frame_interpolation_fps = 30 is off */
+    /* SMOOTH */            TOGGLE(1, 0, nullptr),   /* mods/state.toml, option of ct2.smooth */
     /* SUPERSAMPLE */       SLIDER(1, 4, 1, 1, 1, "video.supersample"),
     /* FAST_BOOT */         TOGGLE(0, 1, "video.fast_boot"),
     /* VOLUME */            SLIDER(0, 100, 5, 100, 0, nullptr),
@@ -273,7 +274,10 @@ int read_saved(int id, const UserSettings& s) {
         return sp.def;
     case PCS_S_RENDER_THREAD: return s.has_render_thread ? s.render_thread : sp.def;
     case PCS_S_PRESENT_THREAD: return s.has_present_thread ? s.present_thread : sp.def;
-    case PCS_S_SMOOTH: return !(s.has_frame_interpolation_fps && s.frame_interpolation_fps == 30);
+    case PCS_S_SMOOTH: {     /* this session's start value: settings.toml has no key the engine leaves alone */
+        char on[8] = "";
+        return !(psx_mod_option_value("ct2.smooth", "smooth", "on", on, sizeof on) && !std::strcmp(on, "false"));
+    }
     case PCS_S_SUPERSAMPLE: return v.empty() ? sp.def : std::clamp(int(std::lround(std::atof(v.c_str()))), 1, 4);
     case PCS_S_FAST_BOOT: return s.has_fast_boot ? s.fast_boot : sp.def;
     case PCS_S_VOLUME: return s.has_volume ? std::clamp(s.volume, 0, 100) : sp.def;
@@ -336,9 +340,10 @@ void write_saved(int id, int value, UserSettings& s) {
     case PCS_S_RENDERER: s.has_renderer = !reset; s.renderer = kRendererValues[reset ? sp.def : value]; return;
     case PCS_S_RENDER_THREAD: s.has_render_thread = !reset; s.render_thread = value > 0; return;
     case PCS_S_PRESENT_THREAD: s.has_present_thread = !reset; s.present_thread = value > 0; return;
-    /* The engine's own meaning of this key is retired, so it is free. Its on/off
-     * keys (frame_interpolation, frame_generation) are not: it writes those itself. */
-    case PCS_S_SMOOTH: s.has_frame_interpolation_fps = value == 0; s.frame_interpolation_fps = 30; return;
+    case PCS_S_SMOOTH:
+        (void)psx_mod_feature_set_option("ct2.smooth", "smooth", "on", value == 0 ? "false" : "true");
+        (void)psx_mod_save_selection();
+        return;
     case PCS_S_FAST_BOOT: s.has_fast_boot = !reset; s.fast_boot = value > 0; return;
     case PCS_S_VOLUME: s.has_volume = !reset; s.volume = reset ? 100 : value; return;
     case PCS_S_INPUT_DEVICE:
