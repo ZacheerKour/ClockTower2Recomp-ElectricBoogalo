@@ -83,7 +83,7 @@ start. Move the mouse and the game's own **PlayStation Mouse** support takes
 over: left click to interact/confirm, right click to open the Pause Menu or go
 back. Press a bound key or a controller button and the pad is back. Mouse speed
 and pointer capture are under **PC Settings > Controls** and apply at once.
-Ctrl+F10 releases or recaptures the mouse.
+Ctrl+F10 takes the mouse away from the game, or gives it back.
 
 From a terminal: `ClockTower2 --list` prints what it finds, `--search <folder>`
 adds a folder (`--no-default-search` skips the usual ones), and anything after

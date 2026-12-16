@@ -182,6 +182,13 @@ def check():
         key(d, "Down")
         expect("a bound key brings the pad back", u16(d, PORT_TYPE) == 0)
         expect("the desktop cursor stays away after a key press", pcs(d)["holds_mouse"] == 1, pcs(d))
+        for name, port in (("Ctrl+F10 takes the mouse away from the game", 0), ("Ctrl+F10 again gives it back", 1)):
+            d.c.call("host_key", name="F10", mod=64)
+            d.wait(8)
+            for _ in range(5):
+                d.c.call("mod_cmd", name="pcs_rel", args="20 0 0")
+                d.wait(2)
+            expect(name, u16(d, PORT_TYPE) == port and pcs(d)["holds_mouse"] == port, pcs(d))
         move(d, 256, 120)
         click(d)
         expect("a mouse click opens the title Options", pcs(d)["options"] == 1, pcs(d))

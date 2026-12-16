@@ -17,6 +17,7 @@
 // every SDL event first. Where the runtime attaches no provider (Vulkan,
 // software renderer) the same sink is registered directly.
 #include "pcs.h"
+#include "host_osd.h"
 
 #include "gpu.h"
 #include "guncon_map.h"
@@ -233,7 +234,8 @@ void port_use_mouse() {
 }
 
 bool port_mouse_allowed() {
-    return !g_open && !g_guard && !g_pad_screen && port_is_ours() && !psx_host_ui_capture_active();
+    return g_capture_wanted && !g_open && !g_guard && !g_pad_screen && port_is_ours() &&
+           !psx_host_ui_capture_active();
 }
 
 void port_motion(float dx, float dy) {
@@ -301,8 +303,10 @@ int handle_event(const SDL_Event* ev) {
         if (sc < SDL_SCANCODE_COUNT) g_key_down[sc] = true;
         if (ev->key.repeat) return g_open || g_guard;
         g_device = PCS_DEV_KEYBOARD;
-        if (sc == SDL_SCANCODE_F10 && (ev->key.mod & SDL_KMOD_CTRL)) g_capture_wanted = !g_capture_wanted;
-        else if (key_is_bound(sc)) port_use_pad();
+        if (sc == SDL_SCANCODE_F10 && (ev->key.mod & SDL_KMOD_CTRL)) {
+            g_capture_wanted = !g_capture_wanted;
+            host_osd_push(g_capture_wanted ? "Mouse plays the game" : "Mouse released (Ctrl+F10 to play with it)", 2500);
+        } else if (key_is_bound(sc)) port_use_pad();
         if (g_cap_kind >= 0) {
             if (sc == SDL_SCANCODE_ESCAPE) capture_done(-1);
             else if (g_cap_kind == 0) capture_done(pcs_binding_set_key(g_cap_bind, sc) ? 1 : -1);
