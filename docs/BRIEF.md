@@ -31,7 +31,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Fail: gameplay shows 30 pictures per 60 ticks (recorded sessions, RTX 4070 SUPER) | `ct2-aww.1`: see Next step |
+| G1 60 fps | Fail: 30.1 pictures per 60 vblanks in the first room (`devtest.py gameplay`). Cause found, route chosen, nothing built | `ct2-aww.1`: see Next step |
 | G2 Settings menu | Partial: `devtest.py check` 18/18, with Alt+Enter in a shown window | aspect row (owner), Vulkan row, atomic save |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | playtest guide, clean clone, saves, sound |
@@ -52,7 +52,12 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
-- `python tools/exe_dis.py` reads code in the main executable.
+- `python tools/devtest.py gameplay` starts a hidden game in the first playable room: 2.5
+  minutes the first time, then 9 seconds from a save state in `build/devtest/gameplay.pst`.
+  A state only loads in the build that made it; after a rebuild it drives there again.
+- `python tools/exe_dis.py` reads code in the main executable; with `--ram` it reads a
+  `devtest.py dump`, which has the in-game module too. The debug server's write trace
+  (`wtrace_*`) shows which code wrote an address; its function trace is empty in this build.
 - Played by the owner on 2026-12-16 (recording): one pointer in scenes, mouse play in
   two rooms, Alt+Tab. Needs a person: Ctrl+F10 again, exclusive fullscreen, saves, how
   it feels.
@@ -72,7 +77,8 @@ a message. If the message does not appear, the key is not reaching the window.
 - Mouse in port 2: the game's pointer reads port 1's type only.
 - `p1_device = "mouse"`: the engine then ignores keyboard and pads, so those players
   cannot leave the title screen.
-- `0x8006F49C` as the frame limiter: it stays 60 in 30 fps cutscenes.
+- `0x8006F49C` as the frame limiter: it stays 60 in 30 fps cutscenes and gameplay.
+- The debug server's `turbo`: it does not speed the hidden game up (59.9 frames per second).
 - The engine's old interpolation switches: rejected at this commit. See
   `psxrecomp/docs/FRAME_GENERATION.md`; it needs scene data written for this title.
 - A game folder with accents or Japanese: the toolkit's `check_generated_sources.cmake`
@@ -83,9 +89,15 @@ a message. If the message does not appear, the key is not reaching the window.
 
 ## Next step
 
-`ct2-aww.1`, 60 fps. Its notes hold the addresses found so far. In short: the game has its
-own "set rate" function (`0x8001573C`, 60 or 30) and steps some animations every second
-frame at rate 60, so it was written with both rates in mind. The gameplay wait is not in
-the main executable; it is in the module loaded at run time. Get into gameplay on the
-bench, dump that module and find the wait. Route to compare: Tomba's, which pairs the shown
-frame with the next one the game has already drawn (`psxrecomp/docs/FRAME_GENERATION.md`).
+`ct2-aww.1`, 60 fps. Read `docs/FRAME_RATE_RE.md` first: it has the cause, the timeline, the
+model format and the route in six steps. In short: the game waits 2 vblanks per picture and
+steps its logic once per picture, so the port must draw the half-way picture itself. Each
+picture is finished long before it is shown, and every model part has one known matrix, so
+this needs no added delay and no change to the game.
+
+Build it as new files (for example `src/smooth/`, added to `hook_globs` in `title.toml`),
+with `mod_function_entry_funcs` in `game.toml`. Start with the check that rebuilds the game's
+own picture without interpolation and compares the two.
+
+After that: the other `ct2-aww` beads, then `ct2-7zx.8`, `ct2-33k.8`, `ct2-33k.7`, then G4
+and G5 (playtest guide, issue templates, CI, third-party licences).

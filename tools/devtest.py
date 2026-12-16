@@ -7,6 +7,9 @@ player's window, saves or settings.
   python tools/devtest.py launcher           check Play.exe and the first-run setup with a made-up disc
   python tools/devtest.py play-exe           rebuild the tracked Play.exe from tools/bootstrap.cpp
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
+  python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
+                                             the first time, then from a save state), with its frame rate
+  python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
 
@@ -33,6 +36,10 @@ GAME, SHOTS = WORK / "game", WORK / "shots"
 NAME = "Clock_Tower_II_-_The_Struggle_Within"
 PORT_TYPE = 0x8007314A      # the game's type of port 1: 0 pad, 1 PS1 Mouse
 POINTER = 0x8006F104        # title pointer: s16 x, y
+STATE = WORK / "gameplay.pst"       # save state in the first playable room; only loads in the build that made it
+SLOT = GAME / "saves/openbios/state_800157F0_slot00.pst"
+FRAME_END, PAUSE_STATE = 0x8007E424, 0x800D84E0     # in-game module, see docs/FRAME_RATE_RE.md
+PICTURES, SYNC_WAIT = 0x8006F350, 0x8006F368
 
 
 def disc():
@@ -139,6 +146,56 @@ def title_menu(d):
         d.press("start", frames=6)
         d.wait(90)
     d.wait(60)
+
+
+def u32(d, addr):
+    return struct.unpack("<I", d.read("0x%08x" % addr, 4))[0]
+
+
+def savestate(d, op):
+    before = d.c.call("savestate_status")["generation"]
+    d.c.call("savestate", op=op, slot=0)
+    for _ in range(100):
+        s = d.c.call("savestate_status")
+        if s["generation"] != before and not s["pending"]:
+            return s["last_ok"] == 1
+        time.sleep(0.1)
+    return False
+
+
+def in_game(d):
+    return u32(d, FRAME_END) == 0x27BDFFC8              # addiu sp,sp,-0x38
+
+
+def gameplay(d):
+    """Go to the entrance hall at the start of Chapter 1, with Alyssa free to move."""
+    if STATE.is_file():
+        SLOT.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(STATE, SLOT)
+        if savestate(d, "load"):
+            d.wait(30)
+            if in_game(d):
+                return
+    title_menu(d)
+    d.press("cross", frames=6)                          # New Game
+    for _ in range(40):                                 # Start does nothing in the opening scenes,
+        d.wait(400)                                     # and opens the Pause Menu once they are over
+        d.press("start", frames=6)
+        d.wait(30)
+        if in_game(d) and u32(d, PAUSE_STATE) == 2:
+            d.press("start", frames=6)
+            d.wait(60)
+            if savestate(d, "save"):
+                shutil.copy2(SLOT, STATE)
+            return
+    raise TimeoutError("gameplay not reached")
+
+
+def game_rate(d, vblanks=240):
+    """Pictures the game finishes per 60 vblanks."""
+    n, f = u32(d, PICTURES), d.frame()
+    d.wait(vblanks)
+    return (u32(d, PICTURES) - n) * 60 / (d.frame() - f)
 
 
 def move(d, x, y):
@@ -304,6 +361,14 @@ if __name__ == "__main__":
         sys.exit(test_launcher.compile_play(ROOT / "Play.exe", toolchain()))
     if cmd == "start":
         print("running, pid", start()[0].pid)
+    elif cmd == "gameplay":
+        game, drv = start()
+        gameplay(drv)
+        drv.shot(str(SHOTS / "gameplay.png"))
+        print("in gameplay, pid %d: waits %d vblanks per picture, %.1f pictures per 60 vblanks" % (
+            game.pid, u32(drv, SYNC_WAIT), game_rate(drv)))
+    elif cmd == "dump":
+        (WORK / "ram.bin").write_bytes(Driver().read("0x80000000", 0x200000))
     elif cmd == "stop":
         stop()
     elif cmd == "pacing" and len(sys.argv) == 3:

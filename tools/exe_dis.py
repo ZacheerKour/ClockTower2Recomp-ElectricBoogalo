@@ -4,14 +4,20 @@
   python tools/exe_dis.py dis 800146b0 80014b7c      disassemble a range
   python tools/exe_dis.py refs 8007314a [...]        code that reads or writes an address
 
-The title and in-game modules are loaded at run time and are not in this file.
+The title and in-game modules are loaded at run time and are not in this file:
+add  --ram build/devtest/ram.bin  to read them from a RAM dump (devtest.py dump).
 """
 import struct
 import sys
 from pathlib import Path
 
 BASE = 0x80010000
-TEXT = (Path(__file__).resolve().parent.parent / "disc/SLUS_006.95").read_bytes()[0x800:0x800 + 0x56000]
+if "--ram" in sys.argv:
+    _i = sys.argv.index("--ram")
+    TEXT = Path(sys.argv[_i + 1]).read_bytes()[BASE & 0x1fffff:]
+    del sys.argv[_i:_i + 2]
+else:
+    TEXT = (Path(__file__).resolve().parent.parent / "disc/SLUS_006.95").read_bytes()[0x800:0x800 + 0x56000]
 
 
 def dis(start, end):
@@ -38,7 +44,7 @@ def dis(start, end):
 def refs(addresses):
     targets=[int(x,16) for x in addresses]
     for t in targets:
-        for i in range(0,0x56000-4,4):
+        for i in range(0,len(TEXT)-4,4):
             w=struct.unpack_from('<I',TEXT,i)[0]; op=w>>26; imm=w&0xffff; s=imm-65536 if imm&0x8000 else imm
             if op in(0x20,0x21,0x23,0x24,0x25,0x28,0x29,0x2b,9,0xd):
                 rs=(w>>21)&31
