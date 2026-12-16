@@ -16,6 +16,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Input: port 1 is a pad seat (keyboard plus any controller). `pcs_input_port_tick`
   plugs in a PS1 Mouse when the mouse moves and the pad again on a key or pad press.
   Title Options and Pause always keep the pad; our hooks drive those from the mouse.
+  Everywhere else the window holds the mouse while it has the focus, whichever device
+  is in port 1: scenes draw the game's own pointer, so a visible desktop cursor is a bug.
 - There are two launchers. `Play.exe` (`tools/bootstrap.cpp`) runs `quick_start.ps1`
   and starts the game itself. `ClockTower2.exe` (`launcher/`) is only used by packaged
   releases or by running the script by hand.
@@ -25,7 +27,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 | Goal | Status | Next gap |
 |---|---|---|
 | G1 60 fps | Fail: gameplay shows 30 pictures per 60 ticks (recorded sessions, RTX 4070 SUPER) | `ct2-aww.1`: choose and prove a route |
-| G2 Settings menu | Partial: `devtest.py check` 10/10 | screen modes in a visible window, aspect row |
+| G2 Settings menu | Partial: `devtest.py check` 12/12 | screen modes in a visible window, aspect row |
 | G3 Launcher | Partial: reviewed, nothing fixed yet | `ct2-7zx.1`, `.2`, `.3` |
 | G4 Playtest-ready | Partial | playtest guide, clean clone, saves, sound |
 | G5 GitHub-ready | Partial: guard found only `Play.exe` (no game data) | CI, third-party licences |
@@ -44,6 +46,9 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - `python tools/exe_dis.py` reads code in the main executable.
 - Needs a person: real mouse capture (Ctrl+F10, Alt+Tab), mouse play in a scene,
   screen mode changes, how it feels.
+
+- Before reading a bug report, check which folder the game ran from: the owner also has
+  an older clone directly under the home folder (seen at `f565843` on 2026-12-16).
 
 ## Dead ends
 

@@ -268,8 +268,17 @@ bool key_is_bound(SDL_Scancode sc) {
     return false;
 }
 
+/* In a scene the game may draw its own pointer whichever device port 1 has, so
+ * the desktop cursor stays away for as long as the window has the focus, not
+ * only while the mouse is in use. */
+bool scene_holds_mouse() {
+    return g_capture_wanted && !g_open && !g_pad_screen && port_is_ours() &&
+           !psx_host_ui_capture_active();
+}
+bool mouse_held_by_game() { return scene_holds_mouse() && SDL_GetKeyboardFocus(); }
+
 void sync_cursor() {
-    const bool want_hidden = g_game_pointer.load(std::memory_order_relaxed);
+    const bool want_hidden = g_game_pointer.load(std::memory_order_relaxed) || mouse_held_by_game();
     if (want_hidden && !g_cursor_hidden) {
         /* Already hidden (Borderless and Fullscreen hide it): leave it. */
         if (SDL_CursorVisible()) {
@@ -520,9 +529,8 @@ void pcs_input_port_tick(int pad_screen) {
         if (port_mouse_allowed()) sio_set_port_device(0, SIO_DEVICE_MOUSE);   /* a hotplug re-asserts the pad */
         else port_use_pad();
     }
-    /* Hold the pointer only while it is the PS1 Mouse. */
     SDL_Window* focus = SDL_GetKeyboardFocus();
-    const bool want = g_port_mouse && g_capture_wanted && focus && pcs_setting_get(PCS_S_MOUSE_CAPTURE);
+    const bool want = mouse_held_by_game() && pcs_setting_get(PCS_S_MOUSE_CAPTURE);
     if (want && !g_captured) {
         if (SDL_SetWindowRelativeMouseMode(focus, true)) g_captured = focus;
     }
@@ -539,15 +547,16 @@ int pcs_input_last_device(void) { return g_device; }
 
 /* Test bench: device, release guard, keyboard focus (as a JSON fragment). */
 const char* pcs_input_debug(void) {
-    static char buf[192];
+    static char buf[224];
     int held = 0;
     for (bool d : g_key_down) held += d;
     std::snprintf(buf, sizeof buf,
                   "\"device\":%d,\"pad_style\":%d,\"guard\":%d,\"keys_held\":%d,"
                   "\"pad_held\":%d,\"mouse_held\":%d,\"focus\":%d,\"attached\":%d,"
-                  "\"port_mouse\":%d",
+                  "\"port_mouse\":%d,\"holds_mouse\":%d",
                   g_device, g_pad_style, g_guard, held, g_pad_buttons_down,
-                  g_mouse_buttons_down, SDL_GetKeyboardFocus() != nullptr, g_attached, g_port_mouse);
+                  g_mouse_buttons_down, SDL_GetKeyboardFocus() != nullptr, g_attached, g_port_mouse,
+                  scene_holds_mouse());
     return buf;
 }
 int pcs_input_pad_style(void) { return g_pad_style; }
