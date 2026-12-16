@@ -1,0 +1,35 @@
+# No game disc is available here, so this checks only what does not need one.
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No game data, generated code or private details
+        run: |
+          python3 tools/repo_guard.py --selftest
+          python3 tools/repo_guard.py --history --allow Play.exe --ban SLUS_006.95
+      - name: Python syntax
+        run: python3 -m compileall -q tools
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup script syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/tools/quick_start.ps1", [ref]$null, [ref]$errors)
+          $errors
+          exit $errors.Count
+      - name: Play.exe compiles from its source
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-clang
+          export PATH="/c/msys64/ucrt64/bin:$PATH"
+          cd tools && python -c "import test_launcher; test_launcher.compile_play('../play-check.exe', None)"

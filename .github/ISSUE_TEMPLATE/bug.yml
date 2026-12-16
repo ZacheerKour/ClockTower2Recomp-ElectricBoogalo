@@ -1,0 +1,37 @@
+name: Bug in the game
+description: Something looks, sounds or plays wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please read the known issues in docs/PLAYTEST.md first. Never attach the disc, files from it, or a built game.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Say where in the game it was (chapter, room, menu) and whether it happens every time.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of "git rev-parse --short HEAD" in the game's folder.
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Windows or Linux version, graphics card, screen resolution and refresh rate
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: PC Settings you changed
+      description: Or paste settings.toml from the build/quick folder.
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshot or short recording
+      description: A recording with sound helps most (Windows + Shift + R). The input and frame logs are in build/quick/saves/diagnostics, in the newest session folder; telemetry.csv is the useful one.

@@ -1,0 +1,32 @@
+name: Install problem
+description: Play.exe stops with an error, or the game does not start
+labels: [install]
+body:
+  - type: markdown
+    attributes:
+      value: Never attach the disc or files from it.
+  - type: textarea
+    id: message
+    attributes:
+      label: What does the Play window say?
+    validations:
+      required: true
+  - type: dropdown
+    id: disc
+    attributes:
+      label: Which kind of disc file did you give it?
+      options: [".cue with .bin", ".chd", ".zip", ".7z", "other"]
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Windows version and graphics card
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: End of the log
+      description: The last 50 lines of build/quick-start-console.log and build/quick-start-build.log. They can contain your Windows user name; remove it if you like.
+      render: text
