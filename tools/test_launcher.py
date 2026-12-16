@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks for Play.exe and tools/quick_start.ps1, run by `python tools/devtest.py launcher`.
 
-They use a copy of both in build/devtest, in a folder with a space and an accent, with a
+They use a copy of both in build/devtest, in a folder with a space, an accent and Japanese, with a
 made-up disc and a stand-in for psxrecomp's title.py. Nothing is downloaded or built.
 Play.exe runs on its own hidden Windows desktop, so no window appears on the player's.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "build/devtest"
-BASE = WORK / "launcher tést"
+BASE = WORK / "launcher t\u00e9st \u6642\u8a08\u5854"
 REPO = BASE / "repo"
 NAME = "Clock_Tower_II_-_The_Struggle_Within"
 
@@ -26,6 +26,7 @@ STUB = r'''
 import os, subprocess, sys, time
 from pathlib import Path
 root = Path(sys.argv[sys.argv.index("--project-root") + 1])
+print("Checking disc", sys.argv[sys.argv.index("--disc") + 1])
 (root / "built-with.txt").write_text(sys.argv[sys.argv.index("--disc") + 1], encoding="utf-8")
 if (root / "hang").exists():
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -33,7 +34,8 @@ if (root / "hang").exists():
     os.replace(root / "pids.tmp", root / "pids.txt")
     time.sleep(60)
 for name in ("ClockTower2.exe", "NAME.exe"):
-    (root / "build/quick" / name).write_bytes(b"")
+    exe = root / "build/quick" / name
+    exe.exists() or exe.write_bytes(b"")        # like ninja, which leaves an unchanged exe alone
 '''.replace("NAME", NAME)
 
 
@@ -66,10 +68,10 @@ def write_disc(folder, data=GOOD, stem="Clock Tower II"):
     return cue
 
 
-def write_zip(path, data=GOOD, damage=False):
+def write_zip(path, data=GOOD, damage=False, entry="game"):
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("game.cue", 'FILE "game.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
-        z.writestr("game.bin", data)
+        z.writestr(entry + ".cue", 'FILE "%s.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' % entry)
+        z.writestr(entry + ".bin", data)
     if damage:      # the data no longer matches its CRC, as in a bad download
         raw = bytearray(path.read_bytes())
         raw[len(raw) // 2] ^= 0xFF
@@ -117,14 +119,15 @@ def fixture():
         (tc / f).parent.mkdir(parents=True, exist_ok=True)
         (tc / f).write_bytes(b"")
     (BASE / "home/AppData/Local").mkdir(parents=True)
-    return dict(os.environ, PSXRECOMP_TOOLCHAIN_DIR=str(tc), USERPROFILE=str(BASE / "home"),
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}      # the player's PC does not set it
+    return dict(env, PSXRECOMP_TOOLCHAIN_DIR=str(tc), USERPROFILE=str(BASE / "home"),
                 LOCALAPPDATA=str(BASE / "home/AppData/Local"), PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
                 HTTPS_PROXY="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9")
 
 
-def script_args(disc):
+def script_args(disc, *more):
     return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(REPO / "tools/quick_start.ps1"),
-            "-Disc", str(disc), "-NoLaunch", "-StatusFile", str(REPO / "build/status.txt")]
+            "-Disc", str(disc), "-NoLaunch", "-StatusFile", str(REPO / "build/status.txt"), *more]
 
 
 def run_script(disc, env):
@@ -190,6 +193,7 @@ class Play:
 
     def kill(self):
         k32.TerminateProcess(self.p.process, 1)
+        self.exited(5)
 
 
 def window(cls="ClockTower2PlayUI"):
@@ -254,6 +258,10 @@ def check(toolchain):
     (REPO / "build/quick/ClockTower2.exe").unlink(missing_ok=True)
     r = run_script(arc, env)
     expect("a damaged unpack is not reused", r[0] == 0 and r[2] and Path(r[2]).with_suffix(".bin").read_bytes() == GOOD, r)
+    arc3 = down / "\u6642\u8a08\u5854.zip"
+    write_zip(arc3, entry="\u6642\u8a08")
+    r = run_script(arc3, env)
+    expect("Japanese archive and file names work", r[0] == 0 and r[2] and Path(r[2]).name == "\u6642\u8a08.cue", r)
     (REPO / "build/unpack.partial").mkdir(exist_ok=True)
     (REPO / "build/unpack.partial/old.cue").write_text("left by a killed setup")
     (down / "other").mkdir()
@@ -261,7 +269,7 @@ def check(toolchain):
     write_zip(arc2, image(fill=7))
     r = run_script(arc2, env)
     expect("another archive of the same name is not mistaken for the first", r[0] == 1 and not r[2], r)
-    expect("no half-unpacked folder stays behind", not (REPO / "build/unpack.partial").exists())
+    expect("no half-unpacked folder or link stays behind", not list((REPO / "build").glob("unpack.*")), list((REPO / "build").glob("unpack.*")))
 
     # Wrong discs and missing source: refused in plain words, before any download
     bare = dict(env, PSXRECOMP_TOOLCHAIN_DIR="")
@@ -289,6 +297,14 @@ def check(toolchain):
     r = run_script(good, bare)
     expect("names a missing submodule before downloading", r[0] == 1 and "core" in r[1] and "--recurs" in r[1], r)
     (REPO / "psxrecomp/lib/core/x").write_text("")
+
+    # Rebuilding
+    run_script(good, env)
+    for f in ("seeds/ghidra_funcs.txt", "recomp-ui/src/new.cpp", "psxrecomp/runtime/shaders/new.glsl", "launcher/src/main.cpp"):
+        (REPO / f).parent.mkdir(parents=True, exist_ok=True)
+        (REPO / f).write_text("")
+        r, again = run_script(good, env), run_script(good, env)
+        expect("a change in %s builds once" % f.split("/")[0], r[2] and again[0] == 0 and not again[2], (r, again))
 
     # The launcher's disc list, on an image made to send it out of bounds
     (down / "hostile").mkdir()
@@ -354,6 +370,12 @@ def check(toolchain):
         p.kill()
         expect("so does ending it in Task Manager", running and wait_for(lambda: not any(map(alive, running)), 5), running)
         fresh()
+        (REPO / "hang").unlink()
+        run_script(good, env)
+        (REPO / "built-with.txt").unlink()
+        p = play("-Disc", good, "-Rebuild")
+        expect("Play.exe -Rebuild builds again", wait_for((REPO / "built-with.txt").exists, 10))
+        p.kill()
         p = play("-Disc", cases[0][1])
         text = wait_for(message_text) or ""
         expect("Play.exe shows the reason for a wrong disc", "SCUS-94163" in text and "exit 1" not in text and "==>" not in text, text)

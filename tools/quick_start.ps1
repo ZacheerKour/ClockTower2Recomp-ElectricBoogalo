@@ -208,6 +208,7 @@ function Use-Toolchain([string]$Dir) {
     $env:PYTHONHOME = ''
     $env:PYTHONPATH = ''
     $env:PYTHONNOUSERSITE = '1'
+    $env:PYTHONUTF8 = '1'       # or printing a path outside the ANSI code page stops the build
 }
 
 function Find-DiscInDir([string]$Dir) {
@@ -255,31 +256,54 @@ function Expand-DiscArchive([string]$Archive) {
     if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     try {
+        $done = $false
         $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
         if (Test-Path -LiteralPath $tar) {
-            & $tar -xf $Archive -C $dest
-            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive. It may be damaged or only partly downloaded, or the disk may be full (tar exit $LASTEXITCODE)." }
-        } elseif ($ext -eq '.zip') {
-            Expand-Archive -LiteralPath $Archive -DestinationPath $dest -Force
-        } else {
-            $seven = @(
-                'C:\Program Files\7-Zip\7z.exe',
-                'C:\Program Files (x86)\7-Zip\7z.exe'
-            ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-            if (-not $seven) {
-                $sevenCmd = Get-Command 7z.exe -ErrorAction SilentlyContinue
-                if ($sevenCmd) { $seven = $sevenCmd.Source }
+            # tar.exe cannot open names outside the ANSI code page: run it beside the target
+            # and give it a plain name for the archive.
+            $build = Join-Path $Root 'build'
+            $source = $Archive
+            if ($Archive -match '[^\x20-\x7e]') {
+                $source = 'unpack.archive' + $ext
+                $link = Join-Path $build $source
+                if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link -Force }
+                try { New-Item -ItemType HardLink -Path $link -Value $Archive -ErrorAction Stop | Out-Null }
+                catch { Copy-Item -LiteralPath $Archive -Destination $link }      # another drive
             }
-            if (-not $seven) {
-                throw "This Windows build cannot unpack .7z archives. Install 7-Zip or extract the archive yourself, then point Play.cmd at its .cue file."
-            }
-            & $seven x -y "-o$dest" $Archive | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Could not unpack $Archive (7-Zip exit $LASTEXITCODE)." }
+            Push-Location -LiteralPath $build
+            try { & $tar -xf $source -C 'unpack.partial' } finally { Pop-Location }
+            $done = $LASTEXITCODE -eq 0
         }
-        if (-not (Find-DiscInDir $dest)) { throw "No .cue/.bin or .chd was found inside $Archive." }
+        if (-not $done) {
+            # tar.exe is missing, or the archive is damaged or holds names it cannot write.
+            $failed = "Could not unpack $Archive. It may be damaged or only partly downloaded, or the disk may be full."
+            Remove-Item -LiteralPath $dest -Recurse -Force
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            if ($ext -eq '.zip') {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                try { [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $dest) } catch { throw $failed }
+            } else {
+                $seven = @(
+                    'C:\Program Files\7-Zip\7z.exe',
+                    'C:\Program Files (x86)\7-Zip\7z.exe'
+                ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+                if (-not $seven) {
+                    $sevenCmd = Get-Command 7z.exe -ErrorAction SilentlyContinue
+                    if ($sevenCmd) { $seven = $sevenCmd.Source }
+                }
+                if (-not $seven) { throw "$failed If the archive is fine, unpack it yourself and choose the .cue file inside." }
+                & $seven x -y "-o$dest" $Archive | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw $failed }
+            }
+        }
+        $found = Find-DiscInDir $dest
+        if (-not $found) { throw "No .cue/.bin or .chd was found inside $Archive." }
+        $problem = Get-DiscProblem $found
+        if ($problem) { throw $problem }
         Move-Item -LiteralPath $dest -Destination $final
     } finally {
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($link) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
     }
     return (Find-DiscInDir $final)
 }
@@ -347,9 +371,10 @@ function Test-NeedsBuild([string]$DiscPath) {
         if ($saved[1] -ne $discTime) { return $true }
     } catch { return $true }
 
-    $built = (Get-Item -LiteralPath $game).LastWriteTimeUtc
-    $watch = @('src', 'launcher', 'mods', 'game.toml', 'title.toml', 'CMakeLists.txt', 'VERSION',
-               'psxrecomp\cmake', 'psxrecomp\runtime\src', 'psxrecomp\runtime\include', 'psxrecomp\recompiler\src')
+    # The stamp carries the time the last good build started. The exe's own time will not do:
+    # a change that leaves the exe alone would then count as new at every start.
+    $built = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
+    $watch = @('src', 'launcher', 'mods', 'seeds', 'game.toml', 'title.toml', 'CMakeLists.txt', 'VERSION', 'psxrecomp', 'recomp-ui')
     foreach ($rel in $watch) {
         $item = Join-Path $Root $rel
         if (-not (Test-Path -LiteralPath $item)) { continue }
@@ -357,7 +382,7 @@ function Test-NeedsBuild([string]$DiscPath) {
             if ((Get-Item -LiteralPath $item).LastWriteTimeUtc -gt $built) { return $true }
         } else {
             $newer = Get-ChildItem -LiteralPath $item -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.FullName -notmatch '\\build\\' -and $_.LastWriteTimeUtc -gt $built } |
+                Where-Object { $_.FullName.Substring($Root.Length) -notmatch '\\(build|docs|\.cache|__pycache__)\\' -and $_.LastWriteTimeUtc -gt $built } |
                 Select-Object -First 1
             if ($newer) { return $true }
         }
@@ -393,6 +418,7 @@ try {
         $buildDir = Join-Path $Root 'build\quick'
         New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
         $log = Join-Path $Root 'build\quick-start-build.log'
+        $started = (Get-Date).ToUniversalTime()
         $titlePy = Join-Path $Root 'psxrecomp\tools\title.py'
         $oldEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
@@ -412,7 +438,9 @@ try {
         }
         $discTime = (Get-Item -LiteralPath $discPath).LastWriteTimeUtc.Ticks.ToString()
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [IO.File]::WriteAllLines((Join-Path $buildDir '.quick-start-disc'), [string[]]@($discPath, $discTime), $utf8NoBom)
+        $stamp = Join-Path $buildDir '.quick-start-disc'
+        [IO.File]::WriteAllLines($stamp, [string[]]@($discPath, $discTime), $utf8NoBom)
+        (Get-Item -LiteralPath $stamp).LastWriteTimeUtc = $started
     } else {
         Write-Step "Build is up to date"
     }

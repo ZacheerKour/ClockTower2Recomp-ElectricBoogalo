@@ -28,12 +28,11 @@ menu drawn with the game's own menus and fonts.
    - It checks that the disc is the right one before it downloads anything. Archives are unpacked once into
      the ignored `disc\` folder. If the pinned build toolchain is not
      already cached, it downloads it to `%LOCALAPPDATA%\ClockTower2Recomp` (about 200 MB, one time).
-   - It then builds the port once and opens the Clock Tower II launcher with your disc selected. Press
-     **PLAY**.
+   - It then builds the port once. When **PLAY** lights up, press it.
    - Later runs skip the build and open straight to the same window with **PLAY** ready. Use
-     `.\Play.exe -Rebuild` to force a rebuild, or `.\Play.exe -NoLaunch` to only prepare the build.
-     The window's source is `tools/bootstrap.cpp`; the hidden preparation helper is
-     `tools/quick_start.ps1`.
+     `.\Play.exe -Rebuild` to force a rebuild. The window's source is `tools/bootstrap.cpp`; the setup
+     itself is `tools/quick_start.ps1`, which also runs on its own:
+     `powershell -ExecutionPolicy Bypass -File tools\quick_start.ps1 -Disc <file> -NoLaunch`.
 
 The repository still contains no game data or BIOS; you supply your own disc.
 
@@ -57,9 +56,11 @@ retail BIOS image.
 Windows and macOS follow PSXRecomp's
 [getting started guide](psxrecomp/docs/GETTING_STARTED.md).
 
-## Playing: the launcher
+## Playing: the second launcher
 
-Start `build/quick/ClockTower2`. It looks for your copy of the game and starts it.
+On Windows, `Play.exe` above is all you need. The build also makes a separate launcher,
+`build/quick/ClockTower2`, which comes with packaged releases and is the one to use on Linux. It looks
+for your copy of the game and starts it.
 
 * **Where it looks:** the game's `disc` folder, the folder you last played from,
   Downloads, Desktop, Documents, and `Games`, `ROMs`, `PSX` and `Emulation` in

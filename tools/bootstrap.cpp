@@ -57,6 +57,7 @@ struct App {
     PROCESS_INFORMATION prep{};
     HANDLE job = nullptr;       // holds the whole build; Windows ends it when this closes
     bool prepRunning = false;
+    bool rebuild = false;       // -Rebuild was given; used by the first preparation
     int anim = 0;
     std::wstring lastStatusLine;
 };
@@ -421,7 +422,9 @@ void StartPreparation() {
     }
     std::wstring cmd = Quote(powershell) +
         L" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File " + Quote(g.script) +
-        L" -Disc " + Quote(g.disc) + L" -NoLaunch -StatusFile " + Quote(g.statusFile);
+        L" -Disc " + Quote(g.disc) + L" -NoLaunch -StatusFile " + Quote(g.statusFile) +
+        (g.rebuild ? L" -Rebuild" : L"");
+    g.rebuild = false;
     std::vector<wchar_t> mutableCmd(cmd.begin(), cmd.end());
     mutableCmd.push_back(0);
 
@@ -533,6 +536,8 @@ void InitializeDisc() {
             const std::wstring a = argv[i];
             if (_wcsicmp(a.c_str(), L"-Disc") == 0 && i + 1 < argc) {
                 cli = argv[++i];
+            } else if (_wcsicmp(a.c_str(), L"-Rebuild") == 0) {
+                g.rebuild = true;
             } else if (!a.empty() && a[0] != L'-' && cli.empty() && FileExists(a)) {
                 cli = a;
             }
