@@ -119,6 +119,8 @@ void pcs_settings_reset(const int *ids, int count);
 /* Called from the VBlank plugin: applies queued live changes at a frame
  * boundary. */
 void pcs_settings_service(void);
+/* The fullscreen key: windowed and the last fullscreen mode in turn. 0 when refused. */
+int  pcs_settings_toggle_fullscreen(void);
 
 /* ------------------------------------------------------------------------
  * Host input (pcs_input.cpp)

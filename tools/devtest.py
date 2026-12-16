@@ -70,8 +70,9 @@ def build():
     return code
 
 
-def start():
-    """Stage a fresh copy with default settings and start it; returns (process, Driver)."""
+def start(shown=False):
+    """Stage a fresh copy with default settings and start it; returns (process, Driver).
+    shown: in a real window, on a Windows desktop the player does not see."""
     try:
         Driver().frame()
         sys.exit("devtest: a game already answers on the debug port; run 'devtest.py stop' first")
@@ -89,10 +90,14 @@ def start():
         shutil.copytree(BUILD / item, GAME / item, ignore=shutil.ignore_patterns("state.toml"))
     shutil.copy2(ROOT / "game.toml", GAME)
     with open(GAME / "run.log", "w") as log:
-        proc = subprocess.Popen([str(GAME / exe.name), "--hidden-window", "--no-launcher", "--game", "game.toml",
-                                 "--disc", str(disc()), "--memcard-dir", str(GAME / "saves")],
-                                cwd=GAME, stdout=log, stderr=subprocess.STDOUT,
-                                env=dict(os.environ, PSX_DEBUG_SERVER="1", SDL_AUDIODRIVER="dummy"))
+        args = [str(GAME / exe.name), "--no-launcher", "--game", "game.toml", "--disc", str(disc()),
+                "--memcard-dir", str(GAME / "saves")]
+        env = dict(os.environ, PSX_DEBUG_SERVER="1", SDL_AUDIODRIVER="dummy")
+        if shown:
+            import hidden_desktop
+            proc = hidden_desktop.Process(args, GAME, env, log)
+        else:
+            proc = subprocess.Popen(args + ["--hidden-window"], cwd=GAME, env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(80):
         if proc.poll() is not None:
             break
@@ -225,7 +230,43 @@ def check():
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+    if os.name == "nt":
+        screen_modes(expect, saved)
     return report(results)
+
+
+def screen_modes(expect, saved):
+    """Needs a window that is really shown, so it has a game of its own."""
+    def width():
+        return d.c.call("video_info")["window_w"]
+
+    def full_key():
+        d.c.call("host_key", name="Return", mod=0x100)        # Alt+Enter
+
+    proc, d = start(shown=True)
+    try:
+        title_menu(d)
+        small = width()
+        full_key()
+        d.wait(20)
+        why = [a["reason"] for a in d.c.call("render_thread")["recent_acquires"]]
+        expect("Alt+Enter fills the screen", width() > small, width())
+        expect("with the render thread held meanwhile", "pcs_screen_mode" in why, why)
+        expect("and the choice is saved", "fullscreen=1" in saved().replace(" ", ""), saved())
+        for _ in range(41):
+            full_key()
+            d.wait(2)
+        d.wait(20)
+        expect("41 more in quick succession end in the first window", proc.poll() is None and width() == small, width())
+        d.shot(str(SHOTS / "after-fullscreen.png"))
+    except (OSError, ValueError, TimeoutError) as e:
+        expect("the game survives screen mode changes", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def report(results):

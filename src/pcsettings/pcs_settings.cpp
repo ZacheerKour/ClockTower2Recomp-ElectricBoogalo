@@ -877,6 +877,15 @@ int pcs_action_run(int action, int page) {
 }
 
 /* VBlank: apply what was queued (a frame boundary, outside guest code). */
+int pcs_settings_toggle_fullscreen(void) {
+    if (!g_inited) return 0;
+    refresh_live_values();
+    static int full = 1;
+    const int now = g_value[PCS_S_SCREEN_MODE];
+    if (now) full = now;
+    return pcs_setting_set(PCS_S_SCREEN_MODE, now ? 0 : full) != PCS_SET_REFUSED;
+}
+
 void pcs_settings_service(void) {
     if (!g_inited) return;
     const PsxMenuHost* h = host();

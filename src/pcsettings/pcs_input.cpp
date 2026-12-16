@@ -17,6 +17,7 @@
 // every SDL event first. Where the runtime attaches no provider (Vulkan,
 // software renderer) the same sink is registered directly.
 #include "pcs.h"
+#include "host_keymap.h"
 #include "host_osd.h"
 
 #include "gpu.h"
@@ -303,6 +304,9 @@ int handle_event(const SDL_Event* ev) {
         if (sc < SDL_SCANCODE_COUNT) g_key_down[sc] = true;
         if (ev->key.repeat) return g_open || g_guard;
         g_device = PCS_DEV_KEYBOARD;
+        /* The engine would resize the window while its render thread still draws to it. */
+        if (host_keymap_match_event(HOST_KEYMAP_FULLSCREEN, int(ev->key.key), int(sc), int(ev->key.mod)) &&
+            pcs_settings_toggle_fullscreen()) return 1;
         if (sc == SDL_SCANCODE_F10 && (ev->key.mod & SDL_KMOD_CTRL)) {
             g_capture_wanted = !g_capture_wanted;
             host_osd_push(g_capture_wanted ? "Mouse plays the game" : "Mouse released (Ctrl+F10 to play with it)", 2500);
