@@ -31,6 +31,7 @@
 #define PUT_DRAW_ENV 0x8001DC7Cu  /* sent to the GPU between the lists: the letterbox is a clip area set here */
 #define NEXT_PACKET  0x8006F110u
 #define SKIN_VERTEX  0x80035F58u  /* projects the skin between body parts into a shared array */
+#define VIEW_MATRIX  0x8006F7E8u  /* the camera: 3x3 s16, then three s32 from +20 */
 /* In-game module: hooks act only while its code is loaded */
 #define FRAME_END    0x8007E424u
 #define FRAME_BEGIN  0x8007E2ACu
@@ -48,6 +49,10 @@ static const uint32_t k_rtpt_sites[] = {
 
 enum { MAX_UNITS = 1024, MAX_MATRICES = 2048, MAX_VERTS = 32768, MAX_TRIS = 24576,
        MAX_SENT = 16, BUCKETS = 8192, SLOTS = 4, MAX_SAME = 4 };
+/* Between two pictures half a camera move stays under 12 pixels, but is 20 or more at a cut; the
+ * fastest runner covers 76 units, and one that is put elsewhere 468 (opening scenes, measured). */
+#define CUT_PIXELS 14.0
+#define JUMP_UNITS 200.0
 
 typedef struct Matrix { double r[9], t[3], h, ox, oy; int previous; } Matrix;
 typedef struct Unit {
@@ -66,6 +71,7 @@ typedef struct Picture {
     Matrix matrix[MAX_MATRICES];
     Vertex vert[MAX_VERTS];
     int bucket[BUCKETS];
+    Matrix camera;
 } Picture;
 
 typedef struct Scene {
@@ -79,7 +85,7 @@ typedef struct Scene {
 
 typedef struct Stats {
     uint32_t pictures, built, skipped, polygons, flat2d, moved, partial, ambiguous,
-             no_previous, copies, rendered, refused, shown, not_ready, tris;
+             no_previous, copies, rendered, refused, shown, not_ready, tris, cuts, jumps;
     double mean_move;
 } Stats;
 
@@ -243,6 +249,19 @@ static void screen(const Matrix *m, const double p[3], double *x, double *y) {
     *y = m->oy + p[1] * m->h / z;
 }
 
+/* From where a vertex was to where it is, in the camera's space: half of it is how far the
+ * half-way picture moves it back on the screen. */
+static void half_back(const Matrix *now, const Matrix *old, const int16_t v[3], double *dx, double *dy) {
+    double a[3], b[3], x0, y0, x1, y1;
+    view(now, v, a);
+    view(old, v, b);
+    screen(now, a, &x0, &y0);
+    for (int k = 0; k < 3; k++) b[k] = (a[k] + b[k]) / 2;
+    screen(now, b, &x1, &y1);
+    *dx = x1 - x0;
+    *dy = y1 - y0;
+}
+
 /* Finds which vertices a polygon was made from, by the screen positions the
  * game stored, and how far back half-way is for each. */
 static void move_back(Draw *d, Corner *c, const uint32_t *xy, int n) {
@@ -290,15 +309,8 @@ static void move_back(Draw *d, Corner *c, const uint32_t *xy, int n) {
     if (s_mode != 1) return;
     for (int i = 0; i < n; i++) {
         const Vertex *v = &p->vert[found[i][best[i]]];
-        const Matrix *now = &p->matrix[v->matrix], *old = &s_before->matrix[now->previous];
-        double a[3], b[3], x0, y0, x1, y1;
-        view(now, v->v, a);
-        view(old, v->v, b);
-        screen(now, a, &x0, &y0);
-        for (int k = 0; k < 3; k++) b[k] = (a[k] + b[k]) / 2;
-        screen(now, b, &x1, &y1);
-        c[i].dx = x1 - x0;
-        c[i].dy = y1 - y0;
+        const Matrix *now = &p->matrix[v->matrix];
+        half_back(now, &s_before->matrix[now->previous], v->v, &c[i].dx, &c[i].dy);
         d->total_move += fabs(c[i].dx) + fabs(c[i].dy);
     }
 }
@@ -539,6 +551,48 @@ static void draw_list(Draw *d, uint32_t address) {
     if (!d->failed) { d->failed = 1; s_why = "endless list"; }
 }
 
+static void camera_read(Matrix *m) {
+    for (int i = 0; i < 9; i++)
+        m->r[i] = (int16_t)(psx_mod_read_word(VIEW_MATRIX + 4u * (uint32_t)(i / 2)) >> (i & 1 ? 16 : 0)) / 4096.0;
+    for (int i = 0; i < 3; i++) m->t[i] = (int32_t)psx_mod_read_word(VIEW_MATRIX + 20u + 4u * (uint32_t)i);
+}
+
+/* Where in the room an object's matrix puts it. The camera's rows may be scaled but are square to each other. */
+static void place(const Matrix *camera, const Matrix *m, double out[3]) {
+    out[0] = out[1] = out[2] = 0;
+    for (int i = 0; i < 3; i++) {
+        const double *r = &camera->r[i * 3], size = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        for (int k = 0; k < 3 && size > 0; k++) out[k] += r[k] * (m->t[i] - camera->t[i]) / size;
+    }
+}
+
+/* Half-way between two camera shots, or between two places of one object, is nothing the game
+ * ever shows: take those matrices as new, so the newer picture is used as it is. */
+static void drop_jumps(void) {
+    Picture *p = s_now;
+    int all = 0, far = 0;
+    for (int i = 0; i < p->verts; i++) {
+        const Matrix *m = &p->matrix[p->vert[i].matrix];
+        double dx, dy;
+        if (m->previous < 0) continue;
+        half_back(m, &s_before->matrix[m->previous], p->vert[i].v, &dx, &dy);
+        all++;
+        far += fabs(dx) + fabs(dy) > CUT_PIXELS;
+    }
+    const int cut = far * 2 > all;
+    s_stats.cuts += (uint32_t)cut;
+    for (int i = 0; i < p->units; i++) {
+        const Unit *u = &p->unit[i];
+        if (!u->matrices || p->matrix[u->matrix].previous < 0) continue;
+        double a[3], b[3];
+        place(&p->camera, &p->matrix[u->matrix], a);
+        place(&s_before->camera, &s_before->matrix[p->matrix[u->matrix].previous], b);
+        const int jump = hypot(hypot(a[0] - b[0], a[1] - b[1]), a[2] - b[2]) > JUMP_UNITS;
+        s_stats.jumps += (uint32_t)(jump && !cut);
+        for (int j = 0; (cut || jump) && j < u->matrices; j++) p->matrix[u->matrix + j].previous = -1;
+    }
+}
+
 static void pair_matrices(void) {
     Picture *p = s_now;
     for (int i = 0; s_before && i < p->units; i++) {
@@ -553,6 +607,8 @@ static void pair_matrices(void) {
         for (int j = 0; o && j < u->matrices && j < o->matrices; j++)
             p->matrix[u->matrix + j].previous = o->matrix + j;
     }
+    camera_read(&p->camera);
+    if (s_before) drop_jumps();
 }
 
 /* ---- drawing, on the thread that owns the renderer -------------------------- */
@@ -720,10 +776,10 @@ static int cmd_smooth(const char *args, char *reply, int cap) {
     const Stats *t = &s_stats;
     snprintf(reply, (size_t)cap,
              "{\"ok\":true,\"mode\":%d,\"pictures\":%u,\"built\":%u,\"skipped\":%u,\"why\":\"%s\",\"rendered\":%u,"
-             "\"refused\":%u,\"shown\":%u,\"not_ready\":%u,\"last\":{\"units\":%d,\"matrices\":%d,\"vertices\":%d,"
+             "\"refused\":%u,\"shown\":%u,\"not_ready\":%u,\"cuts\":%u,\"jumps\":%u,\"last\":{\"units\":%d,\"matrices\":%d,\"vertices\":%d,"
              "\"polygons\":%u,\"moved\":%u,\"flat\":%u,\"partial\":%u,\"ambiguous\":%u,\"no_previous\":%u,"
              "\"triangles\":%u,\"mean_move\":%.3f},\"compare\":%d,\"compare_seen\":%d}",
-             s_mode, t->pictures, t->built, t->skipped, s_why, t->rendered, t->refused, t->shown, t->not_ready,
+             s_mode, t->pictures, t->built, t->skipped, s_why, t->rendered, t->refused, t->shown, t->not_ready, t->cuts, t->jumps,
              s_before ? s_before->units : 0, s_before ? s_before->matrices : 0, s_before ? s_before->verts : 0,
              t->polygons, t->moved, t->flat2d, t->partial, t->ambiguous, t->no_previous, t->tris, t->mean_move,
              atomic_load(&s_compare_result), atomic_load(&s_compare_seen));

@@ -72,6 +72,13 @@ are. See `docs/BRIEF.md` for how far it is.
    the lists, so its DRAWENV is followed too.
 8. Objects can share a model (`0x8007DA2C`, `0x8007DE28` put their own coord in it before each
    call), so a unit is matched by its address and coord.
+9. Cuts and jumps: when more than half the vertices would move over 14 pixels, the camera has
+   cut, and the newer picture is used unmoved. One object that moves over 200 units in the room
+   (camera taken out, `0x8006F7E8`) was put elsewhere and is left unmoved by itself.
+
+Measured over the opening cutscenes (6726 pictures): at the 12 cuts half the vertices move 20
+pixels or more, at all others under 12. Objects that run cover up to 76 units per picture; the
+only real jump is 468.
 
 Measured at 1x in the hall: the redraw of the game's own picture has 0 of 50803 lit pixels more
 than two colour steps off. At 4x they differ only because the two are scaled down differently.

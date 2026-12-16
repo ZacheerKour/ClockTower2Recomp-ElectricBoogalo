@@ -38,6 +38,7 @@ NAME = "Clock_Tower_II_-_The_Struggle_Within"
 PORT_TYPE = 0x8007314A      # the game's type of port 1: 0 pad, 1 PS1 Mouse
 POINTER = 0x8006F104        # title pointer: s16 x, y
 STATE = WORK / "gameplay.pst"       # save state in the first playable room; only loads in the build that made it
+CUT_STATE = WORK / "cut.pst"         # the same, in the first cutscene, seconds before the camera cuts
 SLOT = GAME / "saves/openbios/state_800157F0_slot00.pst"
 FRAME_END, PAUSE_STATE = 0x8007E424, 0x800D84E0     # in-game module, see docs/FRAME_RATE_RE.md
 PICTURES, SYNC_WAIT = 0x8006F350, 0x8006F368
@@ -171,15 +172,36 @@ def in_game(d):
     return u32(d, FRAME_END) == 0x27BDFFC8              # addiu sp,sp,-0x38
 
 
+def load(d, state):
+    """Load a state kept by an earlier run; False when there is none or this build refuses it."""
+    if not state.is_file():
+        return False
+    SLOT.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(state, SLOT)
+    return savestate(d, "load")
+
+
+def before_cut(d):
+    """Go to the first cutscene, a few seconds before its first camera cut."""
+    if load(d, CUT_STATE):
+        return
+    title_menu(d)
+    d.press("cross", frames=6)                          # New Game
+    while not smooth(d)["pictures"]:
+        d.wait(10)
+    while smooth(d)["pictures"] < 300:                  # the cut comes at about 455
+        d.wait(10)
+    if not savestate(d, "save"):
+        raise TimeoutError("no save state in the cutscene")
+    shutil.copy2(SLOT, CUT_STATE)
+
+
 def gameplay(d):
     """Go to the entrance hall at the start of Chapter 1, with Alyssa free to move."""
-    if STATE.is_file():
-        SLOT.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(STATE, SLOT)
-        if savestate(d, "load"):
-            d.wait(30)
-            if in_game(d):
-                return
+    if load(d, STATE):
+        d.wait(30)
+        if in_game(d):
+            return
     title_menu(d)
     d.press("cross", frames=6)                          # New Game
     for _ in range(40):                                 # Start does nothing in the opening scenes,
@@ -202,7 +224,7 @@ def smooth(d, args=""):
 
 def walk(d, x, y):
     """Move the gameplay pointer to x,y on the 512x240 picture with the pad and click there."""
-    for _ in range(60):
+    for _ in range(200):            # a short press moves it 0 to 3 steps: the game reads the pad every second vblank
         px, py = struct.unpack("<hh", d.read("0x%08x" % GAME_POINTER, 4))
         dx, dy = x - 256 - px, y - 120 - py
         keys = ["left" if dx < 0 else "right"] * (abs(dx) > 8) + ["up" if dy < 0 else "down"] * (abs(dy) > 8)
@@ -210,7 +232,7 @@ def walk(d, x, y):
             d.press("cross", frames=4)
             return
         d.press(*keys, frames=2)
-    raise TimeoutError("the pointer did not reach %d,%d" % (x, y))
+    raise TimeoutError("the pointer did not reach %d,%d; it is at %d,%d, in game: %s" % (x, y, px + 256, py + 120, in_game(d)))
 
 
 def shown(d, n=32):
@@ -222,6 +244,12 @@ def shown(d, n=32):
         time.sleep(0.05)
     got = [d.c.call("present_seq", get=i) for i in range(n)]
     return [(g["w"], g["h"], g["t"], g["rgba"]) for g in got]
+
+
+def apart(a, b):
+    """How different two pictures from shown() are: 0 the same, 255 black against white."""
+    a, b = bytes.fromhex(a[3]), bytes.fromhex(b[3])
+    return sum(abs(x - y) for x, y in zip(a[::7], b[::7])) / len(a[::7])       # every 7th: all columns and colours
 
 
 def game_rate(d, vblanks=240):
@@ -373,6 +401,22 @@ def smooth_pictures(expect):
             made, ticks, took = u32(d, PICTURES) - first, d.frame() - at, time.time() - begun
             expect("the game itself still makes 30 at the right speed",
                    abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, (made, ticks, took))
+        before_cut(d)                                   # twice: find the cut, then film it
+        begin, cuts = u32(d, PICTURES), smooth(d)["cuts"]
+        for _ in range(400):
+            if smooth(d)["cuts"] > cuts:
+                break
+            d.wait(1)
+        at = u32(d, PICTURES) - begin
+        before_cut(d)
+        while u32(d, PICTURES) - begin < at - 8:
+            d.wait(1)
+        seen = shown(d)
+        steps = [apart(a, b) for a, b in zip(seen, seen[1:])]
+        cut = max(steps)
+        lone = max(min(a, b) for a, b in zip(steps, steps[1:]))     # a picture unlike both its neighbours
+        expect("a camera cut goes straight from one shot to the next", cut > 4 and lone < cut / 4,
+               ["%.1f" % x for x in steps])
     except (OSError, ValueError, TimeoutError) as e:
         expect("the smoothing checks run to the end", False, (e, proc.poll()))
     finally:
