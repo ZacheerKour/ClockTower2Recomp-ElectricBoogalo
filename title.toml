@@ -3,5 +3,5 @@
 [build]
 # PC Settings (src/pcsettings): our own code, MIT. It is linked into the
 # runtime and activated by the hidden preloaded package ct2.pc-settings.
-hook_globs = ["src/pcsettings/*.c", "src/pcsettings/*.cpp"]
+hook_globs = ["src/pcsettings/*.c", "src/pcsettings/*.cpp", "src/smooth/*.c"]
 include_directories = ["src/pcsettings", "psxrecomp/recompiler/src"]

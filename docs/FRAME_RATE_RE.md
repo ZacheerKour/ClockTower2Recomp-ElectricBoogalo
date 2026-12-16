@@ -48,32 +48,37 @@ calls it from `0x8007E1B8` (51 units per picture in the hall, measured) and also
 
 ## Chosen route: draw the half-way picture ourselves
 
-Not built yet. All of it is host side; the game's code, memory and timing stay as they are.
+In `src/smooth/smooth.c`, all host side; the game's code, memory and timing stay as they
+are. See `docs/BRIEF.md` for how far it is.
 
-1. Entry hooks that only watch (return without finishing the function): `0x80023CCC`,
-   `0x80035F0C`, `0x8001DC0C` (main executable: list them in `game.toml`
-   `[recompiler] mod_function_entry_funcs`, then regenerate), `0x8007E424` and `0x8007E2AC`
-   (module: check the first word). Register with `psx_mod_register_function_entry_plugin`.
-2. At each `GsSortUnit`, store unit pointer (and its nth use this frame), GTE rotation,
-   translation, H, OFX, OFY (`cpu->gte_ctrl`), and the packet address. After a unit with
-   `0x80035F0C`, tag its output words with the matrix number (`pgxp_tag_word_source`).
-3. Turn on `pgxp_set_projection_tracking(1)` and `pgxp_set_source_tracking(1)`: every packet
-   vertex then keeps its exact projection (`pgxp_load_projection`), and copied skin vertices
-   keep their tag (`pgxp_load_source`). Works with Wobble Fix off, by its header comment.
-4. At the next FrameBegin, walk the lists passed to DrawOTag and turn every packet into
-   `PsxPresentationTriangle`s. For a 3D vertex V in picture k with matrices M(k), M(k-1):
-   old = M(k-1) * M(k)^-1 * V, half = average of the two in view space, and the drawn position is
-   the **native** position in k plus (projected half - projected V). Adding the difference
-   to the native position keeps the PS1's own rounding, so the picture does not shimmer.
-   2D packets are used as they are.
-5. `psx_presentation_gpu_snapshot_async`, and in its callback `psx_presentation_gpu_render`.
-   A provider (`psx_presentation_gpu_set_provider`) returns that picture only when the same
-   buffer repeats, and at most twice in a row.
-6. Give up on a pair (the game's own picture stays) on a camera cut (large mean movement on
-   screen), a missing matrix, a VRAM copy or upload inside the list, or a movie.
+1. Every projection in the game is one of 120 `RTPS`/`RTPT` instructions in the main
+   executable (read: the in-game module has none with those exact words). An instruction
+   hook on each (`game.toml`, `mod_instruction_sites`) notes the vertices and the GTE matrix.
+   The hook runs before the instruction, so its results are read at the next hook.
+2. Entry hooks: `0x80023CCC` starts a unit (and gives the packet address), `0x8007E424`
+   starts FrameEnd, `0x8001DC0C` gives the draw lists, `0x8007E2AC` ends the picture.
+3. At FrameBegin the lists are walked. A packet belongs to the unit whose packet range it is
+   in; its vertices are found among that unit's by their stored screen position. The skin
+   unit (coord 0) looks among the vertices projected at `0x80035F58` since the last skin
+   unit. Two vertices on one pixel: the choice that makes the smallest polygon wins.
+4. Half-way = average, in view space, of the vertex under both pictures' matrices (same unit,
+   same nth use, same nth matrix). Drawn position = the game's own position plus (projected
+   half - projected now), which keeps the PS1's rounding. 2D packets are used as they are.
+5. `psx_presentation_gpu_snapshot_async`, then `psx_presentation_gpu_render` in its callback.
+   The provider returns that picture only when the older picture's buffer repeats.
+6. Any picture with a VRAM copy or polyline in its lists, or too much geometry, is left alone.
 
-First check to write: build the picture with the pair's newer end only (no interpolation) and
-compare it with the game's own. Only then look at half-way pictures.
+Two things the headers suggest but which are **not** true here (read in the runtime source):
+
+- `pgxp_load_projection` needs Wobble Fix on (`projection_read` tests `s_enabled`), whatever
+  the header comment says.
+- `pgxp_tag_word_source` tags do not reach the packets: this build does not set `PSX_PGXP=1`,
+  so the translated code has no tracking in it. Turning it on slows every load and store.
+
+Checks: the debug command `mod_cmd name=smooth` reports counts; `args="mode 2"` redraws the
+game's own picture unchanged, and `args=compare` compares the next one pixel by pixel
+(`smooth-compare.rgb`, 1024x240, the game's on the left). The debug server's `present_seq`
+captures the pictures really shown, in order: use it to prove 60 different pictures.
 
 ## Routes not taken
 

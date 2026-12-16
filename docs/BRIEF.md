@@ -13,6 +13,9 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   with the game's own functions. It edits the port's settings files, never the memory
   card. Map of the files: top of `pcs.h`. Addresses: `OPTIONS_MENU_RE.md`,
   `PAUSE_MENU_RE.md`.
+- `src/smooth/smooth.c` (hidden package `ct2.smooth`) watches the game draw and is meant to
+  show a half-way picture between each two. Its hook sites are in `game.toml` and
+  `src/smooth/gte_*_sites.inc`; the lists must stay the same. Why and how: `FRAME_RATE_RE.md`.
 - Input: port 1 is a pad seat (keyboard plus any controller). `pcs_input_port_tick`
   plugs in a PS1 Mouse when the mouse moves and the pad again on a key or pad press.
   Title Options and Pause always keep the pad; our hooks drive those from the mouse.
@@ -31,7 +34,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Fail: 30.1 pictures per 60 vblanks in the first room (`devtest.py gameplay`). Cause found, route chosen, nothing built | `ct2-aww.1`: see Next step |
+| G1 60 fps | Fail: 30.1 pictures per 60 vblanks in the first room (`devtest.py gameplay`). `src/smooth` is written and builds; it shows nothing yet | `ct2-aww.1`: see Next step |
 | G2 Settings menu | Partial: `devtest.py check` 18/18, with Alt+Enter in a shown window | aspect row (owner), Vulkan row, atomic save |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | playtest guide, clean clone, saves, sound |
@@ -81,6 +84,8 @@ a message. If the message does not appear, the key is not reaching the window.
 - The debug server's `turbo`: it does not speed the hidden game up (59.9 frames per second).
 - The engine's old interpolation switches: rejected at this commit. See
   `psxrecomp/docs/FRAME_GENERATION.md`; it needs scene data written for this title.
+- Engine vertex tracking (`pgxp_load_projection`, `pgxp_tag_word_source`) for the half-way
+  picture: the first needs Wobble Fix on, the second needs a `PSX_PGXP=1` build.
 - A game folder with accents or Japanese: the toolkit's `check_generated_sources.cmake`
   drops those letters, so the script refuses it. Disc folders with them work.
 - 60 fast Alt+Enter presses on the old code did not crash here; the sync was added because
@@ -89,15 +94,25 @@ a message. If the message does not appear, the key is not reaching the window.
 
 ## Next step
 
-`ct2-aww.1`, 60 fps. Read `docs/FRAME_RATE_RE.md` first: it has the cause, the timeline, the
-model format and the route in six steps. In short: the game waits 2 vblanks per picture and
-steps its logic once per picture, so the port must draw the half-way picture itself. Each
-picture is finished long before it is shown, and every model part has one known matrix, so
-this needs no added delay and no change to the game.
+`ct2-aww.1`, 60 fps. Read `docs/FRAME_RATE_RE.md`, then `src/smooth/smooth.c`.
 
-Build it as new files (for example `src/smooth/`, added to `hook_globs` in `title.toml`),
-with `mod_function_entry_funcs` in `game.toml`. Start with the check that rebuilds the game's
-own picture without interpolation and compares the two.
+Measured in the entrance hall on 2026-12-16 (`devtest.py gameplay`, then `mod_cmd name=smooth`):
+51 units, 35 matrices, 2869 vertices; 553 of 554 polygons found all their vertices and the
+previous picture's matrix, 61 of them by the smallest-polygon rule. The game still draws 30.2
+pictures per 60 vblanks. **No picture has been redrawn yet**: all 172 were skipped with "copy in
+the list", because every draw list has a VRAM copy or upload command and `command()` gives up.
+
+1. Find that command (opcode 0x80 to 0xDF, its rectangles, and where in the list it is). If it
+   does not touch the picture or a texture drawn before it, skip over it instead of giving up.
+   If a texture depends on it, the snapshot after the list may already be right.
+2. `smooth` with `args="mode 2"`, then `args=compare`: the result is the number of differing
+   pixels out of 122880 (`compare`), with `smooth-compare.rgb` to look at. Fix what differs.
+   Make it a check in `devtest.py`.
+3. `args="mode 1"`: prove 60 different pictures per 60 vblanks while something moves with
+   `present_seq`, the game still at 30 and 1:1 speed. Look at the pictures, not only counts.
+
+Not handled yet in `smooth.c`: camera cuts, objects that jump, Wobble Fix and perspective
+texturing on (it redraws with whole-pixel positions), Vulkan and Software.
 
 After that: the other `ct2-aww` beads, then `ct2-7zx.8`, `ct2-33k.8`, `ct2-33k.7`, then G4
 and G5 (playtest guide, issue templates, CI, third-party licences).

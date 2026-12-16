@@ -1,0 +1,23 @@
+format_version = 5
+id = "ct2.smooth"
+version = "1.0.0"
+name = "Smooth Motion"
+author = "ClockTower2Recomp contributors"
+description = "Shows gameplay at 60 pictures per second; the game draws 30."
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SLUS-00695"
+
+[[feature]]
+id = "smooth"
+name = "Smooth Motion"
+description = "In-between pictures in gameplay."
+group = "Port"
+default_enabled = true
+hidden = true
+
+[[plugin]]
+feature = "smooth"
+id = "ct2.smooth"
