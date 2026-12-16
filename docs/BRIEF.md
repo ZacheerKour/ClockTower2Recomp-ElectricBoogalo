@@ -35,17 +35,20 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second while walking in the entrance hall, game still at 30 steps and 1:1 (`devtest.py smooth`, 5/5). Scripted input, RTX 4070 SUPER | `ct2-aww.3`: cuts, cutscenes, chases, loads |
-| G2 Settings menu | Partial: `devtest.py check` 26/26, with Alt+Enter in a shown window | aspect row (owner), Vulkan row, atomic save |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms; cuts, jumps, lines and Wobble Fix handled (`devtest.py check` 30/30). Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases, movies, later chapters |
+| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9` widescreen (owner said yes), Vulkan row |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
-| G4 Playtest-ready | Partial | playtest guide, clean clone, saves, sound |
-| G5 GitHub-ready | Partial: guard found only `Play.exe` (no game data) | CI, third-party licences |
+| G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
+| G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | CI never ran (nothing pushed) |
 
 ## Decisions by the owner
 
 - The mouse must work in gameplay and the game's own menus by default.
 - Sessions keep going on their own and chain; testing is local and repeatable.
-- Waiting for an answer: pushing to GitHub, whether to offer widescreen.
+- 2026-12-16 (relayed by the session that plans the work): offer widescreen. The port must support all
+  modern resolutions and monitor types, and old ones, with native or AI-assisted upscaling and
+  modern shaders. Installing the Vulkan SDK is fine.
+- Waiting for an answer: pushing to GitHub.
 
 ## Testing
 
@@ -56,7 +59,10 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
-- `python tools/devtest.py smooth` checks only the 60 fps part. `present_seq` holds at most 32
+- `python tools/devtest.py smooth` checks only the 60 fps part. `build/devtest/options.py` compares
+  the half-way picture with the game's own for 16 render options; `explore.py <seconds> <seed>` clicks
+  about, films, and flags any picture unlike both its neighbours (Start does nothing while the mouse is
+  plugged in). Both belong in `tools/` (`ct2-aww.3`). `present_seq` holds at most 32
   pictures and leaves out ones that did not change, so count new pictures per second by time.
 - Gameplay is point and click: the pad moves the pointer, Cross sends Alyssa there
   (`devtest.walk(d, 110, 130)` crosses the hall with a panning camera).
@@ -73,6 +79,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - One working copy: this one. An older clone went to the Recycle Bin on 2026-12-16. Make
   clean-clone tests in a temporary folder and remove them afterwards.
 - Texture upscaling (`ct2-8b6`) waits until the bugs are fixed.
+- The Vulkan SDK is unpacked in `C:/VulkanSDK/1.4.363.0` (copy only); set `VULKAN_SDK` to it to build that
+  renderer. Players' own builds do not have it.
 
 ## Open question
 
@@ -99,30 +107,25 @@ a message. If the message does not appear, the key is not reaching the window.
   the same race did crash window resizing (d463c65).
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
+- Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
+  picture. Use the median of all vertices, and movement in the room for one object.
+- Filming with `mode 2`: half-way pictures are not shown in it, so a flicker check passes whatever happens.
+
 ## Next step
 
-`ct2-aww.3` (claimed): 60 fps in every scene type. `ct2-aww.1` and `.2` are closed.
+`ct2-aww.3` (claimed): its notes list what is done and the four things left. In order:
 
-1. Camera cuts and objects that jump are **not handled**: between two unrelated pictures the
-   half-way one is wrong. Measured over the opening cutscenes (6698 pictures): at 12 pictures the
-   median half movement is 20 to 255 pixels, at all others under 12. So show the game's newer
-   picture unmoved when the median is over about 14, and leave one polygon unmoved when it alone
-   jumps. `build/devtest/intro.py 14000` (5 minutes) made the data in `build/devtest/intro/`:
-   `sheet*.png` are the scenes, `log.json` the numbers. To run it again, apply the logging in
-   `build/devtest/movement-log.patch`, which is not in the tree.
-2. Look at the in-between pictures at cuts (`present_seq`; `build/devtest/seq.py`, `close.py` and
-   `track.py` capture, enlarge and measure). Then chases, loads, movies, other rooms. Update the
-   frame rate text in `README.md` and `docs/PERFORMANCE.md`, which still says 30.
-3. Wobble Fix and perspective texturing on: `smooth.c` redraws with whole-pixel positions. Untested.
+1. Movies and chases. Movies: film the opening movie with `shown()`. Chases: `explore.py` with longer
+   runs or a later save state (it keeps one every 20 clips). Film Wobble Fix while walking too.
+2. Move `explore.py` and `options.py` into `tools/`. Then the two small mismatches (accurate blending
+   off, dithering off), if they can be seen at all.
+3. `ct2-aww.5` (pointer), then `ct2-33k.9` (widescreen). Read `psxrecomp/docs/WIDESCREEN.md`: the
+   settings are inert, a title's plugin must call `psx_mod_set_fixed_display_aspect()`, and the
+   game's own screen-edge culls need sites in `game.toml`. `smooth.c` then has to draw the wide view.
+4. `ct2-aww.4` (Vulkan), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
+   bead on shaders and monitor types.
 
-`ct2-aww.4`: Vulkan cannot be tested on this PC as it is. The build log says the Vulkan SDK
-(headers, glslc) is missing, so that renderer is a stub. Installing it is the owner's choice.
-The same holds for `ct2-33k.7`; its blank Renderer row comes from a saved `vulkan` while the menu
-offers two choices (`pcs_setting_info`).
-
-`ct2-33k.8`: our own saves of settings.toml are now atomic; the engine's own writes
-(`psx_video_apply_live`) are not and need an upstream fix.
-
-After that: `ct2-aww.5`, then `ct2-7zx.8`, then G4 and G5 (playtest guide, issue templates, CI,
-third-party licences). For `ct2-7zx.8`: `Play.exe` is plain Win32 with no keyboard or pad control
-and closes when the game starts; `launcher/` (SDL) already has both, and DPI.
+`ct2-33k.7`: the blank Renderer row comes from a saved `vulkan` while the menu offers two choices
+(`pcs_setting_info`). `ct2-33k.8`: our own saves of settings.toml are atomic; the engine's
+(`psx_video_apply_live`) are not and need an upstream fix. For `ct2-7zx.8`: `Play.exe` is plain Win32
+with no keyboard or pad control and closes when the game starts; `launcher/` (SDL) has both, and DPI.
