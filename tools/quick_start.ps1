@@ -18,6 +18,9 @@ $ErrorActionPreference = 'Stop'
 $script:StatusFile = $StatusFile
 $Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 Set-Location -LiteralPath $Root
+# CMake writes batch files in UTF-8 and cmd.exe reads them in the console's code page, so
+# without this an accent in the toolchain's path stops the build. There may be no console.
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 
 $ToolchainVersion = '1.0.14'
 $ToolchainUrl = "https://github.com/RetroPortingToolKit/RetroPorting-Toolchains/releases/download/v$ToolchainVersion/cmake-clang-v1-windows-x64.zip"
@@ -392,6 +395,10 @@ function Test-NeedsBuild([string]$DiscPath) {
 
 try {
     Enter-SetupLock
+    # psxrecomp's check_generated_sources.cmake drops such letters from its list of files.
+    if ($Root -match '[^\x20-\x7e]') {
+        throw "The build tools cannot work in this folder, because its path has accents or other non-English letters:`n$Root`n`nMove the folder to a path without them, for example C:\Games\ClockTower2."
+    }
     $missing = @(Get-MissingSource $Root)
     if ($missing) {
         throw ("Parts of the source code are missing: $($missing -join ', ').`n`n" +

@@ -21,6 +21,9 @@ menu drawn with the game's own menus and fonts.
    git clone --recurse-submodules https://github.com/ZacheerKour/ClockTower2Recomp-ElectricBoogalo
    ```
 
+   Use a folder whose path has only English letters, such as `C:\Games`. The build tools cannot work in
+   others. Your disc can be anywhere.
+
 2. Open the cloned folder and double-click **`Play.exe`** (or run `.\Play.exe` from a terminal).
    - On the first run it asks for your own disc: a `.7z` or `.zip` containing a `.cue`/`.bin`, or a
      `.cue`/`.bin` or `.chd` directly. A 2048-byte `.iso` is refused: it has lost the movies and voices.

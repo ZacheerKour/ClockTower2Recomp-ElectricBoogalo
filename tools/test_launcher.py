@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks for Play.exe and tools/quick_start.ps1, run by `python tools/devtest.py launcher`.
 
-They use a copy of both in build/devtest, in a folder with a space, an accent and Japanese, with a
+They use a copy of both in build/devtest, in a folder with a space, with a
 made-up disc and a stand-in for psxrecomp's title.py. Nothing is downloaded or built.
 Play.exe runs on its own hidden Windows desktop, so no window appears on the player's.
 """
@@ -16,10 +16,14 @@ import time
 import zipfile
 from pathlib import Path
 
+import hidden_desktop
+from hidden_desktop import k32, u32
+
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "build/devtest"
-BASE = WORK / "launcher t\u00e9st \u6642\u8a08\u5854"
+BASE = WORK / "launcher test"
 REPO = BASE / "repo"
+HOME = BASE / "tést 時計塔"         # the player's own folders may have any letters
 NAME = "Clock_Tower_II_-_The_Struggle_Within"
 
 STUB = r'''
@@ -114,28 +118,28 @@ def fixture():
     (REPO / "psxrecomp/.gitmodules").write_text('[submodule "lib/core"]\n\tpath = lib/core\n')
     (REPO / "game.toml").write_text('[prepare_disc]\nknown_sizes = [%d]\nknown_sha1 = [\n  "%s",\n]\n'
                                     % (len(GOOD), hashlib.sha1(GOOD).hexdigest()))
-    tc = BASE / "toolchain"
+    tc = HOME / "toolchain"
     for f in ("bin/cmake.exe", "bin/clang.exe", "deps/include/SDL3/SDL.h"):
         (tc / f).parent.mkdir(parents=True, exist_ok=True)
         (tc / f).write_bytes(b"")
-    (BASE / "home/AppData/Local").mkdir(parents=True)
+    (HOME / "AppData/Local").mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}      # the player's PC does not set it
-    return dict(env, PSXRECOMP_TOOLCHAIN_DIR=str(tc), USERPROFILE=str(BASE / "home"),
-                LOCALAPPDATA=str(BASE / "home/AppData/Local"), PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+    return dict(env, PSXRECOMP_TOOLCHAIN_DIR=str(tc), USERPROFILE=str(HOME),
+                LOCALAPPDATA=str(HOME / "AppData/Local"), PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
                 HTTPS_PROXY="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9")
 
 
-def script_args(disc, *more):
-    return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(REPO / "tools/quick_start.ps1"),
-            "-Disc", str(disc), "-NoLaunch", "-StatusFile", str(REPO / "build/status.txt"), *more]
+def script_args(disc, repo=None):
+    return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str((repo or REPO) / "tools/quick_start.ps1"),
+            "-Disc", str(disc), "-NoLaunch", "-StatusFile", str(REPO / "build/status.txt")]
 
 
-def run_script(disc, env):
+def run_script(disc, env, repo=None):
     """(exit code, last status or error, disc handed to the build or '')"""
     for f in ("built-with.txt", "build/status.txt"):
         (REPO / f).unlink(missing_ok=True)
     try:
-        p = subprocess.run(script_args(disc), env=env, cwd=REPO, capture_output=True, timeout=40, creationflags=subprocess.CREATE_NO_WINDOW)
+        p = subprocess.run(script_args(disc, repo), env=env, cwd=REPO, capture_output=True, timeout=40, creationflags=subprocess.CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired:
         return None, "still running after 40 s", ""
     used, status = REPO / "built-with.txt", REPO / "build/status.txt"
@@ -153,47 +157,15 @@ def wait_for(test, seconds=20):
     return None
 
 
-k32, u32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
-k32.OpenProcess.restype = k32.CreateJobObjectW.restype = wt.HANDLE
-u32.CreateDesktopW.restype = wt.HANDLE
-u32.CreateDesktopW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.c_void_p]
-u32.SetThreadDesktop.argtypes = [wt.HANDLE]
+k32.OpenProcess.restype = wt.HANDLE
+k32.CloseHandle.argtypes = [wt.HANDLE]
 u32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 u32.FindWindowExW.restype = wt.HWND
 u32.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
-for f in (k32.WaitForSingleObject, k32.TerminateProcess, k32.CloseHandle, k32.GetExitCodeProcess):
-    f.argtypes = [wt.HANDLE] + {"WaitForSingleObject": [wt.DWORD], "TerminateProcess": [wt.UINT],
-                                "GetExitCodeProcess": [ctypes.c_void_p]}.get(f.__name__, [])
 
 
-class Startup(ctypes.Structure):
-    _fields_ = [("cb", wt.DWORD), ("r", wt.LPWSTR), ("desktop", wt.LPWSTR), ("title", wt.LPWSTR)] + \
-               [(n, wt.DWORD) for n in ("x", "y", "cx", "cy", "cxc", "cyc", "fill", "flags")] + \
-               [("show", wt.WORD), ("r2n", wt.WORD), ("r2", ctypes.c_void_p), ("i", wt.HANDLE), ("o", wt.HANDLE), ("e", wt.HANDLE)]
-
-
-class ProcInfo(ctypes.Structure):
-    _fields_ = [("process", wt.HANDLE), ("thread", wt.HANDLE), ("pid", wt.DWORD), ("tid", wt.DWORD)]
-
-
-class Play:
-    """One Play.exe on the hidden desktop."""
-    DESKTOP = "ct2-launcher-test"
-
-    def __init__(self, env, *args):
-        block = ctypes.create_unicode_buffer("".join("%s=%s\0" % kv for kv in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0")
-        si, self.p = Startup(desktop=self.DESKTOP), ProcInfo()
-        si.cb = ctypes.sizeof(si)
-        cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(REPO / "Play.exe"), *map(str, args)]))
-        if not k32.CreateProcessW(None, cmd, None, None, False, 0x400, block, str(REPO), ctypes.byref(si), ctypes.byref(self.p)):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def exited(self, seconds=0.0):
-        return k32.WaitForSingleObject(self.p.process, int(seconds * 1000)) == 0
-
-    def kill(self):
-        k32.TerminateProcess(self.p.process, 1)
-        self.exited(5)
+def exits(process):
+    return wait_for(lambda: process.poll() is not None, 5)
 
 
 def window(cls="ClockTower2PlayUI"):
@@ -238,7 +210,7 @@ def check(toolchain):
         print("PASS" if ok else "FAIL", name, "" if ok else "saw: %r" % (seen,), flush=True)
 
     env = fixture()
-    down = BASE / "downloads"
+    down = HOME / "downloads"
     down.mkdir()
 
     # Unpacking
@@ -318,6 +290,11 @@ def check(toolchain):
     else:
         print("SKIP the disc list: ClockTower2.exe is not built")
 
+    other = HOME / "repo"
+    shutil.copytree(REPO, other, ignore=shutil.ignore_patterns("disc", "build"))
+    r = run_script(good, bare, other)
+    expect("refuses a game folder the build tools cannot work in", r[0] == 1 and "Move the folder" in r[1], r)
+
     # Closing and second copies
     (REPO / "hang").write_text("")
     pids_file = REPO / "pids.txt"
@@ -339,13 +316,11 @@ def check(toolchain):
     one.wait()
 
     compile_play(REPO / "Play.exe", toolchain)
-    desk = u32.CreateDesktopW(Play.DESKTOP, None, None, 0, 0x10000000, None)
-    if not desk or not u32.SetThreadDesktop(desk):
-        raise ctypes.WinError(ctypes.get_last_error())
+    hidden_desktop.move_thread_there()
     plays = []
 
     def play(*args):
-        plays.append(Play(env, *args))
+        plays.append(hidden_desktop.Process([REPO / "Play.exe", *args], REPO, env))
         return plays[-1]
 
     try:
@@ -354,14 +329,14 @@ def check(toolchain):
         running = wait_for(pids) or []
         expect("Play.exe starts the build", len(running) == 2, running)
         second = play()
-        expect("a second Play.exe closes itself", second.exited(5))
+        expect("a second Play.exe closes itself", exits(second))
         second.kill()
         u32.PostMessageW(wait_for(window, 5), 0x0100, 0x1B, 0)     # Esc
         asked = answer(7)
-        expect("Esc asks first, and No keeps the build going", asked and not p.exited(0.5) and all(map(alive, running)))
+        expect("Esc asks first, and No keeps the build going", asked and p.poll() is None and all(map(alive, running)))
         u32.PostMessageW(window(), 0x0010, 0, 0)                   # the close button
         answer(6)
-        expect("closing Play.exe ends it", p.exited(5))
+        expect("closing Play.exe ends it", exits(p))
         expect("closing Play.exe stops every build process", wait_for(lambda: not any(map(alive, running)), 5), running)
         p.kill()
         fresh()

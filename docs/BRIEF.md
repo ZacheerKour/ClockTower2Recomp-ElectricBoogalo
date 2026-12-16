@@ -21,14 +21,19 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - There are two launchers. `Play.exe` (`tools/bootstrap.cpp`) runs `quick_start.ps1`
   and starts the game itself. `ClockTower2.exe` (`launcher/`) is only used by packaged
   releases or by running the script by hand.
+- First run: the script takes a lock in `build/`, checks the folder path, submodules and
+  disc (game.toml's hash) before any download, unpacks in `build/unpack.partial` and moves
+  the result to `disc/<name size-date>`. Its last status line starts with `ERROR: ` on
+  failure and `Play.exe` shows that text. `Play.exe` runs it in a kill-on-close job.
+- After changing `tools/bootstrap.cpp`, run `devtest.py play-exe` and commit `Play.exe`.
 
 ## Goals (2026-12-16)
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Fail: gameplay shows 30 pictures per 60 ticks (recorded sessions, RTX 4070 SUPER) | `ct2-aww.1`: choose and prove a route |
-| G2 Settings menu | Partial: `devtest.py check` 14/14 | screen modes in a visible window, aspect row |
-| G3 Launcher | Partial: reviewed, nothing fixed yet | `ct2-7zx.1`, `.2`, `.3` |
+| G1 60 fps | Fail: gameplay shows 30 pictures per 60 ticks (recorded sessions, RTX 4070 SUPER) | `ct2-aww.1`: see Next step |
+| G2 Settings menu | Partial: `devtest.py check` 18/18, with Alt+Enter in a shown window | aspect row (owner), Vulkan row, atomic save |
+| G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | playtest guide, clean clone, saves, sound |
 | G5 GitHub-ready | Partial: guard found only `Play.exe` (no game data) | CI, third-party licences |
 
@@ -42,10 +47,14 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 - `python tools/devtest.py build`, then `check`. Results build up in
   `build/devtest/results.log`; captures and logs are beside it. It uses its own saves.
+- `python tools/devtest.py launcher` checks `Play.exe` and the setup script with a made-up
+  disc and a stand-in for the toolkit. Nothing is downloaded.
+- Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
+  the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
 - `python tools/exe_dis.py` reads code in the main executable.
 - Played by the owner on 2026-12-16 (recording): one pointer in scenes, mouse play in
-  two rooms, Alt+Tab. Needs a person: Ctrl+F10 again, screen mode changes, saves, how
+  two rooms, Alt+Tab. Needs a person: Ctrl+F10 again, exclusive fullscreen, saves, how
   it feels.
 
 - One working copy: this one. An older clone went to the Recycle Bin on 2026-12-16. Make
@@ -66,8 +75,17 @@ a message. If the message does not appear, the key is not reaching the window.
 - `0x8006F49C` as the frame limiter: it stays 60 in 30 fps cutscenes.
 - The engine's old interpolation switches: rejected at this commit. See
   `psxrecomp/docs/FRAME_GENERATION.md`; it needs scene data written for this title.
+- A game folder with accents or Japanese: the toolkit's `check_generated_sources.cmake`
+  drops those letters, so the script refuses it. Disc folders with them work.
+- 60 fast Alt+Enter presses on the old code did not crash here; the sync was added because
+  the same race did crash window resizing (d463c65).
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
 ## Next step
 
-`ct2-7zx.1`: a failed or interrupted disc unpack is reused forever. Then `.2` and `.3`.
+`ct2-aww.1`, 60 fps. Its notes hold the addresses found so far. In short: the game has its
+own "set rate" function (`0x8001573C`, 60 or 30) and steps some animations every second
+frame at rate 60, so it was written with both rates in mind. The gameplay wait is not in
+the main executable; it is in the module loaded at run time. Get into gameplay on the
+bench, dump that module and find the wait. Route to compare: Tomba's, which pairs the shown
+frame with the next one the game has already drawn (`psxrecomp/docs/FRAME_GENERATION.md`).
