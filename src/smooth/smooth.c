@@ -27,6 +27,7 @@
 /* Main executable */
 #define GS_SORT_UNIT 0x80023CCCu  /* GsSortUnit(unit, ot, scratch) */
 #define DRAW_OTAG    0x8001DC0Cu
+#define PUT_DRAW_ENV 0x8001DC7Cu  /* sent to the GPU between the lists: the letterbox is a clip area set here */
 #define NEXT_PACKET  0x8006F110u
 #define SKIN_VERTEX  0x80035F58u  /* projects the skin between body parts into a shared array */
 /* In-game module: hooks act only while its code is loaded */
@@ -45,7 +46,7 @@ static const uint32_t k_rtpt_sites[] = {
 #define RTPT 0x4A280030u
 
 enum { MAX_UNITS = 1024, MAX_MATRICES = 2048, MAX_VERTS = 32768, MAX_TRIS = 24576,
-       MAX_LISTS = 8, BUCKETS = 8192, SLOTS = 4, MAX_SAME = 4 };
+       MAX_SENT = 16, BUCKETS = 8192, SLOTS = 4, MAX_SAME = 4 };
 
 typedef struct Matrix { double r[9], t[3], h, ox, oy; int previous; } Matrix;
 typedef struct Unit {
@@ -84,8 +85,9 @@ typedef struct Stats {
 static Picture s_pictures[2], *s_now = &s_pictures[0], *s_before;
 static Scene s_scenes[SLOTS];
 static Stats s_stats;
-static uint32_t s_lists[MAX_LISTS];
-static int s_list_count, s_in_frame_end, s_pending_from, s_skin_from, s_previous_area_y = -1;
+/* What FrameEnd sends, in order: a draw list, or (list 0) the GPU commands of a drawing environment. */
+static struct { uint32_t list, env[6]; } s_sent[MAX_SENT];
+static int s_sent_count, s_in_frame_end, s_pending_from, s_skin_from, s_previous_area_y = -1;
 static const char *s_why = "";
 /* 0 off, 1 half-way pictures, 2 redraw the game's own picture (check) */
 static int s_mode = 1;
@@ -179,13 +181,31 @@ static void on_sort_unit(struct CPUState *cpu, uint32_t address) {
 static void on_frame_end(struct CPUState *cpu, uint32_t address) {
     if (psx_mod_read_word(address) != FRAME_END_WORD) return;
     take_results(cpu);
-    s_list_count = 0;
+    s_sent_count = 0;
     s_in_frame_end = 1;
 }
 
 static void on_draw_list(struct CPUState *cpu, uint32_t address) {
     (void)address;
-    if (s_in_frame_end && s_list_count < MAX_LISTS) s_lists[s_list_count++] = cpu->gpr[4];
+    if (s_in_frame_end && s_sent_count < MAX_SENT) s_sent[s_sent_count++].list = cpu->gpr[4];
+}
+
+static void on_put_draw_env(struct CPUState *cpu, uint32_t address) {
+    (void)address;
+    if (!s_in_frame_end || s_sent_count == MAX_SENT) return;
+    /* The game's DRAWENV. shortcut: its background clear (isbg) is not drawn; gameplay never sets it. */
+    uint32_t e[6], *out = s_sent[s_sent_count].env;
+    for (int i = 0; i < 6; i++) e[i] = psx_mod_read_word(cpu->gpr[4] + 4u * (uint32_t)i);
+    const uint32_t x = e[0] & 0xFFFF, y = e[0] >> 16, w = e[1] & 0xFFFF, h = e[1] >> 16;
+    const uint32_t window_w = e[4] & 0xFFFF, window_h = e[4] >> 16;
+    out[0] = 0xE1000000u | (e[5] & 0x9FF) | (e[5] >> 16 & 255 ? 0x200 : 0) | (e[5] >> 24 ? 0x400 : 0);
+    out[1] = 0xE2000000u | (e[3] >> 16 & 255) >> 3 << 15 | (e[3] & 255) >> 3 << 10 |
+             ((0u - window_h) & 255) >> 3 << 5 | ((0u - window_w) & 255) >> 3;
+    out[2] = 0xE3000000u | (y & 511) << 10 | (x & 1023);
+    out[3] = 0xE4000000u | ((y + h - 1) & 511) << 10 | ((x + w - 1) & 1023);
+    out[4] = 0xE5000000u | (e[2] >> 16 & 0x7FF) << 11 | (e[2] & 0x7FF);
+    out[5] = 0xE6000000u;
+    s_sent[s_sent_count++].list = 0;
 }
 
 /* ---- from draw lists to triangles ------------------------------------------ */
@@ -483,7 +503,13 @@ static void command(Draw *d, const uint32_t *w) {
         if (op & 8) { d->failed = 1; s_why = "polyline"; }
         else line(d, w);
     } else if (op >= 0x60 && op < 0x80) rectangle(d, w);
-    else if (op >= 0x80 && op < 0xE0) { d->failed = 1; s_stats.copies++; s_why = "copy in the list"; }
+    else if (op >= 0x80 && op < 0xE0) {
+        /* Every list ends with a copy of a strip onto itself, which changes nothing. */
+        if (op < 0xA0 && w[1] == w[2]) return;
+        d->failed = 1;
+        s_stats.copies++;
+        s_why = "copy in the list";
+    }
     else if (op == 0xE1) d->mode = w[0] & 0x3FFF;
     else if (op == 0xE2) d->window = w[0] & 0xFFFFF;
     else if (op == 0xE3) { d->clip[0] = w[0] & 1023; d->clip[1] = (w[0] >> 10) & 511; }
@@ -530,7 +556,7 @@ static void pair_matrices(void) {
 /* ---- drawing, on the thread that owns the renderer -------------------------- */
 
 static uint64_t s_output;                       /* the private picture, 0 = none */
-static int s_output_x, s_output_y, s_output_for_y;
+static int s_output_x, s_output_y, s_output_for_y, s_output_age, s_output_served;
 static _Atomic int s_compare_result = -1, s_compare_seen;
 
 /* Both pictures at the game's own resolution, side by side in a file (1024x240
@@ -578,21 +604,26 @@ static void render(void *user, uint64_t version) {
             s_output_x = s->area_x;
             s_output_y = s->area_y;
             s_output_for_y = s->shown_y;
+            s_output_age = s_output_served = 0;
         } else s_stats.refused++;
         psx_presentation_gpu_release(version);
     }
     atomic_store(&s->busy, 0);
 }
 
-/* At each vblank: use the half-way picture where the game repeats the older one. */
+/* At each vblank: use the half-way picture where the game repeats the older one.
+ * It is over once the newer one is shown, and after a few vblanks in any case, so
+ * none is left to appear in a menu or after a picture that could not be built. */
 static int provide(void *user, int x, int y, int w, int h, int repeated, int crop[4]) {
     (void)user;
+    if (s_mode != 1 || ++s_output_age > 6 || (s_output_served && y == s_output_y)) s_output = 0;
     if (!repeated || !s_output || x != s_output_x || y != s_output_for_y) return 0;
     if (!psx_presentation_gpu_output_ready(s_output)) { s_stats.not_ready++; return 0; }
     crop[0] = s_output_x;
     crop[1] = s_output_y;
     crop[2] = w;
     crop[3] = h;
+    s_output_served = 1;
     s_stats.shown++;
     return 1;
 }
@@ -604,7 +635,7 @@ static void finish_picture(void) {
         if (!atomic_load(&s_scenes[i].busy)) s = &s_scenes[i];
     pair_matrices();
     s_stats.pictures++;
-    if (!s || s_now->overflow || !s_list_count) {
+    if (!s || s_now->overflow || !s_sent_count) {
         s_why = !s ? "renderer busy" : s_now->overflow ? "too much geometry" : "no list";
         s_stats.skipped++;
         return;
@@ -628,7 +659,10 @@ static void finish_picture(void) {
     s->area_y = (int)env.area.top;
     s->shown_y = previous_y;
     s->compare = s_compare;
-    for (int i = 0; i < s_list_count; i++) draw_list(&d, s_lists[i]);
+    for (int i = 0; i < s_sent_count; i++) {
+        if (s_sent[i].list) draw_list(&d, s_sent[i].list);
+        else for (int j = 0; j < 6; j++) command(&d, &s_sent[i].env[j]);
+    }
     s_stats.mean_move = s_stats.moved ? d.total_move / (3.0 * s_stats.moved) : 0;
     s_stats.tris = s->tris;
     if (d.failed || (!s_before && !s->compare)) { s_stats.skipped++; return; }
@@ -694,6 +728,7 @@ PSX_MOD_CONSTRUCTOR(ct2_register_smooth) {
     (void)psx_mod_register_savestate_plugin(PLUGIN, forget);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, GS_SORT_UNIT, on_sort_unit);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, DRAW_OTAG, on_draw_list);
+    (void)psx_mod_register_function_entry_plugin(PLUGIN, PUT_DRAW_ENV, on_put_draw_env);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, FRAME_END, on_frame_end);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, FRAME_BEGIN, on_frame_begin);
     for (unsigned i = 0; i < sizeof k_rtps_sites / sizeof *k_rtps_sites; i++)

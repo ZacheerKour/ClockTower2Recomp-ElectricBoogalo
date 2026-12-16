@@ -4,6 +4,7 @@ player's window, saves or settings.
 
   python tools/devtest.py build              build build/debug (has the debug server)
   python tools/devtest.py check              run the regression checks, exit 1 on a failure
+  python tools/devtest.py smooth             only the checks of 60 pictures per second in gameplay
   python tools/devtest.py launcher           check Play.exe and the first-run setup with a made-up disc
   python tools/devtest.py play-exe           rebuild the tracked Play.exe from tools/bootstrap.cpp
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
@@ -40,6 +41,7 @@ STATE = WORK / "gameplay.pst"       # save state in the first playable room; onl
 SLOT = GAME / "saves/openbios/state_800157F0_slot00.pst"
 FRAME_END, PAUSE_STATE = 0x8007E424, 0x800D84E0     # in-game module, see docs/FRAME_RATE_RE.md
 PICTURES, SYNC_WAIT = 0x8006F350, 0x8006F368
+GAME_POINTER = 0x800B7A5C   # gameplay pointer: s16 x, y from the middle of the picture
 
 
 def disc():
@@ -191,6 +193,35 @@ def gameplay(d):
     raise TimeoutError("gameplay not reached")
 
 
+def smooth(d, args=""):
+    """src/smooth: "mode 0|1|2" or "compare"; returns its counts."""
+    return json.loads(d.c.call("mod_cmd", name="smooth", args=args)["reply"])
+
+
+def walk(d, x, y):
+    """Move the gameplay pointer to x,y on the 512x240 picture with the pad and click there."""
+    for _ in range(60):
+        px, py = struct.unpack("<hh", d.read("0x%08x" % GAME_POINTER, 4))
+        dx, dy = x - 256 - px, y - 120 - py
+        keys = ["left" if dx < 0 else "right"] * (abs(dx) > 8) + ["up" if dy < 0 else "down"] * (abs(dy) > 8)
+        if not keys:
+            d.press("cross", frames=4)
+            return
+        d.press(*keys, frames=2)
+    raise TimeoutError("the pointer did not reach %d,%d" % (x, y))
+
+
+def shown(d, n=32):
+    """The next n pictures the player sees (at most 32): [(width, height, time in ns, RGBA hex)]."""
+    d.c.call("present_seq", start=n)
+    for _ in range(200):
+        if d.c.call("present_seq")["count"] >= n:
+            break
+        time.sleep(0.05)
+    got = [d.c.call("present_seq", get=i) for i in range(n)]
+    return [(g["w"], g["h"], g["t"], g["rgba"]) for g in got]
+
+
 def game_rate(d, vblanks=240):
     """Pictures the game finishes per 60 vblanks."""
     n, f = u32(d, PICTURES), d.frame()
@@ -225,12 +256,22 @@ def row(d, target):
         key(d, "Down" if at < target else "Up", 4)
 
 
-def check():
-    results = []
-
+def expecter(results):
     def expect(name, ok, seen=""):
         results.append((name, bool(ok)))
         print("PASS" if ok else "FAIL", name, "" if ok else "saw: %s" % (seen,), flush=True)
+    return expect
+
+
+def one(part):
+    results = []
+    part(expecter(results))
+    return results
+
+
+def check():
+    results = []
+    expect = expecter(results)
 
     def saved():
         path = GAME / "settings.toml"
@@ -287,9 +328,46 @@ def check():
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+    smooth_pictures(expect)
     if os.name == "nt":
         screen_modes(expect, saved)
     return report(results)
+
+
+def smooth_pictures(expect):
+    """60 pictures per second in gameplay: the redraw, then what is shown while Alyssa walks."""
+    proc, d = start()
+    try:
+        gameplay(d)
+        d.c.call("video_set", internal_resolution=1, supersample=1000)      # the game's own pixels, to compare with
+        d.wait(60)
+        smooth(d, "mode 2")
+        d.wait(12)
+        smooth(d, "compare")
+        d.wait(20)
+        s = smooth(d)
+        expect("the redrawn picture is the game's own", 0 <= s["compare"] < 50 and s["compare_seen"] > 20000, s)
+        for mode, name, want in ((0, "without smoothing walking shows 30 different pictures per second", 30),
+                                 (1, "with it, 60", 60)):
+            gameplay(d)
+            smooth(d, "mode %d" % mode)
+            walk(d, 110, 130)
+            d.wait(60)
+            first, at, begun = u32(d, PICTURES), d.frame(), time.time()
+            seen = shown(d)
+            new = sum(a[3] != b[3] for a, b in zip(seen, seen[1:])) * 1e9 / (seen[-1][2] - seen[0][2])
+            expect(name, abs(new - want) < 2, (new, smooth(d)))
+            made, ticks, took = u32(d, PICTURES) - first, d.frame() - at, time.time() - begun
+            expect("the game itself still makes 30 at the right speed",
+                   abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, (made, ticks, took))
+    except (OSError, ValueError, TimeoutError) as e:
+        expect("the smoothing checks run to the end", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def screen_modes(expect, saved):
@@ -354,6 +432,8 @@ if __name__ == "__main__":
         sys.exit(build())
     if cmd == "check":
         sys.exit(check())
+    if cmd == "smooth":
+        sys.exit(report(one(smooth_pictures)))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":
