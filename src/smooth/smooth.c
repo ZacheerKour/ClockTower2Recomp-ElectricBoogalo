@@ -475,11 +475,18 @@ static void line(Draw *d, const uint32_t *w) {
     }
     if (psx_gpu_line_oversize(e[0].x, e[0].y, e[1].x, e[1].y)) return;
     move_back(d, e, xy, 2);
-    /* A strip one pixel wide across the line's longer axis. */
-    const int steep = abs(e[1].y - e[0].y) > abs(e[1].x - e[0].x);
+    /* As the renderer does: one pixel wide with both end pixels covered (its line_to_quad), but at
+     * 1x a real line, which has no last pixel. */
+    const double last = gr_scale() > 1 ? 1 : 0;
+    const double w_x = e[1].x + e[1].dx - e[0].x - e[0].dx, w_y = e[1].y + e[1].dy - e[0].y - e[0].dy;
+    const int steep = fabs(w_y) > fabs(w_x);
+    const double end = (steep ? w_y : w_x) < 0 ? -0.5 : 0.5;
+    const double end_x = steep ? end * w_x / w_y : end, end_y = steep ? end : w_x != 0 ? end * w_y / w_x : 0;
     for (int i = 0; i < 4; i++) {
+        const double side = i & 1 ? 0.5 : -0.5, to = i & 2 ? 2 * last - 1 : -1;
         c[i] = e[i >> 1];
-        if (i & 1) *(steep ? &c[i].x : &c[i].y) += 1;
+        c[i].dx += 0.5 + to * end_x + (steep ? side : 0);
+        c[i].dy += 0.5 + to * end_y + (steep ? 0 : side);
     }
     PsxPresentationMaterial m = material(d, op & 2);
     if (shaded && (d->mode & 0x200)) m.flags |= PSX_PRESENTATION_DITHER;

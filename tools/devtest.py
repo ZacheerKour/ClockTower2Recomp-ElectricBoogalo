@@ -246,10 +246,11 @@ def shown(d, n=32):
     return [(g["w"], g["h"], g["t"], g["rgba"]) for g in got]
 
 
-def apart(a, b):
-    """How different two pictures from shown() are: 0 the same, 255 black against white."""
+def apart(a, b, ignore=0):
+    """How different two pictures from shown() are: 0 the same, 255 black against white.
+    ignore: leave out colours that differ by no more than this."""
     a, b = bytes.fromhex(a[3]), bytes.fromhex(b[3])
-    return sum(abs(x - y) for x, y in zip(a[::7], b[::7])) / len(a[::7])       # every 7th: all columns and colours
+    return sum(x for x in (abs(x - y) for x, y in zip(a[::7], b[::7])) if x > ignore) / len(a[::7])  # 7: all columns, all colours
 
 
 def game_rate(d, vblanks=240):
@@ -380,14 +381,20 @@ def smooth_pictures(expect):
     proc, d = start()
     try:
         gameplay(d)
-        d.c.call("video_set", internal_resolution=1, supersample=1000)      # the game's own pixels, to compare with
+        d.press("start", frames=4)                      # the Pause Menu: lines, text and the room behind them
         d.wait(60)
+        seen = shown(d, 8)
+        flicker = max(apart(a, b, 40) for a, b in zip(seen, seen[1:]))
+        expect("a still Pause Menu does not flicker at 4x", u32(d, PAUSE_STATE) == 2 and flicker == 0, flicker)
         smooth(d, "mode 2")
-        d.wait(12)
-        smooth(d, "compare")
-        d.wait(20)
-        s = smooth(d)
-        expect("the redrawn picture is the game's own", 0 <= s["compare"] < 50 and s["compare_seen"] > 20000, s)
+        d.c.call("video_set", internal_resolution=1, supersample=1000)      # the game's own pixels, to compare with
+        for what in ("Pause Menu", "room"):
+            d.wait(60)
+            smooth(d, "compare")
+            d.wait(20)
+            s = smooth(d)
+            expect("the redrawn %s is the game's own" % what, 0 <= s["compare"] < 5 and s["compare_seen"] > 20000, s)
+            gameplay(d)                                 # out of the menu
         for mode, name, want in ((0, "without smoothing walking shows 30 different pictures per second", 30),
                                  (1, "with it, 60", 60)):
             gameplay(d)
