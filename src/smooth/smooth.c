@@ -67,7 +67,7 @@ static const uint32_t k_rtpt_sites[] = {
 #define RTPT 0x4A280030u
 
 enum { MAX_UNITS = 1024, MAX_MATRICES = 2048, MAX_VERTS = 32768, MAX_TRIS = 24576,
-       MAX_SENT = 16, BUCKETS = 8192, SLOTS = 4, MAX_SAME = 4 };
+       MAX_SENT = 16, BUCKETS = 8192, SLOTS = 6, MAX_SAME = 4 };
 /* Between two pictures half a camera move stays under 12 pixels, but is 20 or more at a cut; the
  * fastest runner covers 76 units, and one that is put elsewhere 468 (opening scenes, measured). */
 #define CUT_PIXELS 14.0
@@ -94,18 +94,24 @@ typedef struct Picture {
     Matrix camera;
 } Picture;
 
+/* A drawn vertex: where this picture has it, and how far from there it is half-way. */
+typedef struct Move { double x, y, dx, dy, z, dz; } Move;
+
 typedef struct Scene {
     _Atomic int busy;
     uint32_t tris, materials;
     int area_x, area_y, shown_y;        /* this picture's buffer, and the previous one's */
     int compare;
+    uint64_t version;                   /* the textures it was drawn with */
+    int age, shown;                     /* vblanks since it came; its half-way picture was shown */
+    Move move[MAX_TRIS][3];
     PsxPresentationTriangle tri[MAX_TRIS];
     PsxPresentationMaterial mat[MAX_TRIS];
 } Scene;
 
 typedef struct Stats {
     uint32_t pictures, built, skipped, polygons, flat2d, moved, partial, ambiguous,
-             no_previous, copies, rendered, refused, shown, not_ready, tris, cuts, jumps;
+             no_previous, copies, rendered, refused, shown, not_ready, tris, cuts, jumps, extra;
     double mean_move;
 } Stats;
 
@@ -267,8 +273,8 @@ typedef struct Draw {
     int tag;                    /* not drawing: telling the engine which pieces are flat */
 } Draw;
 
-/* z: depth for perspective texturing, 0 = none. dz: how much nearer or farther half-way is. */
-typedef struct Corner { int x, y, u, v; uint32_t color; double dx, dy, z, dz; int precise; } Corner;
+/* dx, dy: between pixels. z: depth for perspective texturing, 0 = none. mx, my, dz: from here to half-way. */
+typedef struct Corner { int x, y, u, v; uint32_t color; double dx, dy, z, dz, mx, my; int precise; } Corner;
 
 static const Unit *unit_of(const Picture *p, uint32_t packet) {
     int lo = 0, hi = p->units;
@@ -354,8 +360,8 @@ static void move_back(Draw *d, Corner *c, const uint32_t *xy, int n) {
         const Matrix *now = &p->matrix[v->matrix];
         double dx, dy;
         half_back(now, &s_before->matrix[now->previous], v->v, &dx, &dy, &c[i].dz);
-        c[i].dx += dx;
-        c[i].dy += dy;
+        c[i].mx = dx;
+        c[i].my = dy;
         d->total_move += fabs(dx) + fabs(dy);
     }
 }
@@ -371,8 +377,8 @@ static void pointer_back(const Draw *d, Corner *c, int n) {
             old = psx_mod_read_word(POINTER_PAST + 4 * ((next - ago - 1) & 31));
         }
     for (int i = 0; i < n; i++) {
-        c[i].dx += ((int16_t)old - (int16_t)now) / 2.0;
-        c[i].dy += ((int16_t)(old >> 16) - (int16_t)(now >> 16)) / 2.0;
+        c[i].mx += ((int16_t)old - (int16_t)now) / 2.0;
+        c[i].my += ((int16_t)(old >> 16) - (int16_t)(now >> 16)) / 2.0;
     }
 }
 
@@ -390,25 +396,17 @@ static void triangle(Draw *d, const PsxPresentationMaterial *m, const Corner *c,
     Scene *s = d->scene;
     if (s->tris == MAX_TRIS) { d->failed = 1; s_why = "too many triangles"; return; }
     if (!s->materials || memcmp(&s->mat[s->materials - 1], m, sizeof *m)) s->mat[s->materials++] = *m;
+    Move *to = s->move[s->tris];
     PsxPresentationTriangle *t = &s->tri[s->tris++];
     memset(t, 0, sizeof *t);
     t->resource = s->materials - 1;
-    t->flags = PSX_PRESENTATION_AFFINE_UV;
     const int corner[3] = {a, b, e};
-    double near = 0;            /* stays 0 unless all three depths are known */
-    for (int i = 0; i < 3; i++) {
-        const double z = c[corner[i]].z > 0 ? fmax(c[corner[i]].z + c[corner[i]].dz, 1) : 0;
-        near = z <= 0 || (i && near <= 0) ? 0 : i ? fmin(near, z) : z;
-    }
-    if (near > 0) t->flags = 0;
     const int textured = (m->flags & PSX_PRESENTATION_TEXTURED) != 0;
     const int full_range = d->fill && !gl_renderer_accurate_blending();     /* as the renderer stores fills */
     for (int i = 0; i < 3; i++) {
         const Corner *k = &c[corner[i]];
         PsxPresentationDrawVertex *v = &t->vertices[i];
-        v->x = k->x + k->dx + d->offset_x;
-        v->y = k->y + k->dy + d->offset_y;
-        if (near > 0) v->reciprocal_z = near / fmax(k->z + k->dz, 1);
+        to[i] = (Move){k->x + k->dx + d->offset_x, k->y + k->dy + d->offset_y, k->mx, k->my, k->z, k->dz};
         v->color[3] = 1;
         for (int j = 0; j < 3; j++) {
             const int value = (k->color >> (8 * j)) & 255;
@@ -521,6 +519,7 @@ static void polygon(Draw *d, const uint32_t *w) {
     for (int i = 0; d->flat && n == 4 && !full_width(w) && i < n; i++) {    /* the engine leaves triangles alone */
         c[i].x = flat_x(c[i].x);
         c[i].dx = c[i].dx * s_squeeze_num / s_squeeze_den;
+        c[i].mx = c[i].mx * s_squeeze_num / s_squeeze_den;
     }
     PsxPresentationMaterial m = material(d, op & 2);
     if ((d->mode & 0x200) && (textured ? !(op & 1) : shaded)) m.flags |= PSX_PRESENTATION_DITHER;
@@ -571,7 +570,7 @@ static void rectangle(Draw *d, const uint32_t *w) {
         const int left = flat_x(c[0].x), squeezed = (width * s_squeeze_num + s_squeeze_den / 2) / s_squeeze_den;
         for (int i = 0; i < 4; i++) {
             c[i].x = left + (!(i & 1) ? 0 : squeezed > 1 ? squeezed : 1);
-            c[i].dx = c[i].dx * s_squeeze_num / s_squeeze_den;
+            c[i].mx = c[i].mx * s_squeeze_num / s_squeeze_den;
         }
     }
     PsxPresentationMaterial m = material(d, op & 2);
@@ -600,7 +599,7 @@ static void line(Draw *d, const uint32_t *w) {
     /* As the renderer does: one pixel wide with both end pixels covered (its line_to_quad), but at
      * 1x a real line, which has no last pixel. */
     const double last = gr_scale() > 1 ? 1 : 0;
-    const double w_x = e[1].x + e[1].dx - e[0].x - e[0].dx, w_y = e[1].y + e[1].dy - e[0].y - e[0].dy;
+    const double w_x = e[1].x + e[1].mx - e[0].x - e[0].mx, w_y = e[1].y + e[1].my - e[0].y - e[0].my;
     const int steep = fabs(w_y) > fabs(w_x);
     const double end = (steep ? w_y : w_x) < 0 ? -0.5 : 0.5;
     const double end_x = steep ? end * w_x / w_y : end, end_y = steep ? end : w_x != 0 ? end * w_y / w_x : 0;
@@ -802,20 +801,107 @@ static int compare_pictures(const Scene *s, uint64_t version) {
     return bad;
 }
 
+/* Draws the picture at a moment between the previous one (0) and this one (1), in the buffer that begins at row y. */
+static int draw(Scene *s, uint64_t version, double moment, int y) {
+    static PsxPresentationMaterial mat[MAX_TRIS];
+    const double back = 2 * (1 - moment);       /* movements are kept as far as half-way */
+    const int down = y - s->area_y;
+    for (uint32_t i = 0; i < s->tris; i++) {
+        const Move *m = s->move[i];
+        PsxPresentationTriangle *t = &s->tri[i];
+        double z[3], near = 0;                  /* stays 0 unless all three depths are known */
+        for (int k = 0; k < 3; k++) {
+            t->vertices[k].x = m[k].x + m[k].dx * back;
+            t->vertices[k].y = m[k].y + m[k].dy * back + down;
+            z[k] = m[k].z > 0 ? fmax(m[k].z + m[k].dz * back, 1) : 0;
+            near = z[k] <= 0 || (k && near <= 0) ? 0 : k ? fmin(near, z[k]) : z[k];
+        }
+        t->flags = near > 0 ? 0 : PSX_PRESENTATION_AFFINE_UV;
+        for (int k = 0; k < 3; k++) t->vertices[k].reciprocal_z = near > 0 ? near / z[k] : 0;
+    }
+    for (uint32_t i = 0; i < s->materials; i++) {
+        mat[i] = s->mat[i];
+        mat[i].texture_version = version;
+        mat[i].clip[1] = (int16_t)(mat[i].clip[1] + down < 0 ? 0 : mat[i].clip[1] + down);
+        mat[i].clip[3] = (int16_t)(mat[i].clip[3] + down > 511 ? 511 : mat[i].clip[3] + down);
+    }
+    if (!psx_presentation_gpu_render(s->tri, s->tris, mat, s->materials)) { s_stats.refused++; return 0; }
+    s_stats.rendered++;
+    return 1;
+}
+
+/* A monitor faster than 60 Hz. The engine then asks for more pictures (more), at the monitor's own
+ * moments between two vblanks, and it asks right after a vblank, when the game has not yet drawn the next
+ * picture. So everything is shown one vblank later: at the flip the half-way picture, at the repeat the
+ * game's own, and between them, and from there to the next, what belongs to that moment. */
+static Scene *s_held[2];                        /* finished pictures, the older first */
+static Scene *s_between;                        /* the one the next moments belong to, */
+static double s_from;                           /* where in it this vblank began, */
+static int s_between_y;                         /* and the buffer on the screen: the engine reads them there */
+static int s_fast;                              /* vblanks until we no longer believe in such a monitor */
+
+static void let_go(int n) {
+    for (; n > 0 && s_held[0]; n--) {
+        if (s_between == s_held[0]) s_between = NULL;
+        psx_presentation_gpu_release(s_held[0]->version);
+        atomic_store(&s_held[0]->busy, 0);
+        s_held[0] = s_held[1];
+        s_held[1] = NULL;
+    }
+}
+
+static int provide_late(int x, int y, int w, int h, int repeated, int crop[4]) {
+    for (int i = 0; i < 2; i++) if (s_held[i]) s_held[i]->age++;
+    while (s_held[0] && s_held[0]->age > 6) let_go(1);
+    s_between = NULL;
+    s_between_y = y;
+    int i = 0;
+    while (i < 2 && s_held[i] && s_held[i]->area_y != y) i++;
+    if (repeated && i < 2 && s_held[i] && s_held[i]->shown) {           /* its own turn, then on to the next */
+        let_go(i + 1);
+        if (s_held[0] && s_held[0]->shown_y == y) { s_between = s_held[0]; s_from = 0; }
+        return 0;
+    }
+    if (repeated) for (i = 0; i < 2 && s_held[i] && s_held[i]->shown_y != y;) i++;     /* a third vblank */
+    Scene *s = i < 2 ? s_held[i] : NULL;
+    if (!s || x != s->area_x || !draw(s, s->version, 0.5, s->area_y)) return 0;
+    if (!repeated) { s_between = s; s_from = 0.5; s->shown = 1; }
+    crop[0] = s->area_x;
+    crop[1] = s->area_y;
+    crop[2] = w;
+    crop[3] = h;
+    s_stats.shown++;
+    return 1;
+}
+
+/* alpha: 0.5 at the last vblank, 1 at the next */
+static uint64_t more(void *user, double alpha) {
+    (void)user;
+    s_fast = 120;                               /* at 62 Hz it asks only twice a second */
+    if (s_mode != 1 || !s_between || !draw(s_between, s_between->version, s_from + alpha - 0.5, s_between_y)) return 0;
+    s_stats.extra++;
+    return psx_presentation_gpu_output_version();
+}
+
 static void render(void *user, uint64_t version) {
     Scene *s = user;
+    if (version && s_fast && s_mode == 1 && !s->compare) {
+        if (s_held[1]) let_go(1);
+        s->version = version;
+        s->age = s->shown = 0;
+        s_held[s_held[0] != NULL] = s;
+        return;
+    }
     s_output = 0;
     if (version) {
-        for (uint32_t i = 0; i < s->materials; i++) s->mat[i].texture_version = version;
-        if (psx_presentation_gpu_render(s->tri, s->tris, s->mat, s->materials)) {
-            s_stats.rendered++;
+        if (draw(s, version, 0.5, s->area_y)) {
             if (s->compare) atomic_store(&s_compare_result, compare_pictures(s, version));
             else s_output = psx_presentation_gpu_output_version();
             s_output_x = s->area_x;
             s_output_y = s->area_y;
             s_output_for_y = s->shown_y;
             s_output_age = s_output_served = 0;
-        } else s_stats.refused++;
+        }
         psx_presentation_gpu_release(version);
     }
     atomic_store(&s->busy, 0);
@@ -826,6 +912,8 @@ static void render(void *user, uint64_t version) {
  * none is left to appear in a menu or after a picture that could not be built. */
 static int provide(void *user, int x, int y, int w, int h, int repeated, int crop[4]) {
     (void)user;
+    if (s_fast && --s_fast && s_mode == 1) return provide_late(x, y, w, h, repeated, crop);
+    let_go(2);
     if (s_mode != 1 || ++s_output_age > 6 || (s_output_served && y == s_output_y)) s_output = 0;
     if (!repeated || !s_output || x != s_output_x || y != s_output_for_y) return 0;
     if (!psx_presentation_gpu_output_ready(s_output)) { s_stats.not_ready++; return 0; }
@@ -1002,6 +1090,8 @@ static void activate(void) {
     gte_ws_set_far_threshold(0);
     forget();
     psx_presentation_gpu_set_provider(provide, NULL);
+    psx_presentation_gpu_set_display_rate(more);
+    psx_presentation_gpu_set_native_display_rate(1);
 }
 
 /* Test bench: "smooth" reports, "smooth" with "mode N" switches, and "compare"
@@ -1013,10 +1103,10 @@ static int cmd_smooth(const char *args, char *reply, int cap) {
     const Stats *t = &s_stats;
     snprintf(reply, (size_t)cap,
              "{\"ok\":true,\"mode\":%d,\"pictures\":%u,\"built\":%u,\"skipped\":%u,\"why\":\"%s\",\"rendered\":%u,"
-             "\"refused\":%u,\"shown\":%u,\"not_ready\":%u,\"cuts\":%u,\"jumps\":%u,\"last\":{\"units\":%d,\"matrices\":%d,\"vertices\":%d,"
+             "\"refused\":%u,\"shown\":%u,\"extra\":%u,\"not_ready\":%u,\"cuts\":%u,\"jumps\":%u,\"last\":{\"units\":%d,\"matrices\":%d,\"vertices\":%d,"
              "\"polygons\":%u,\"moved\":%u,\"flat\":%u,\"partial\":%u,\"ambiguous\":%u,\"no_previous\":%u,"
              "\"triangles\":%u,\"mean_move\":%.3f},\"compare\":%d,\"compare_seen\":%d}",
-             s_mode, t->pictures, t->built, t->skipped, s_why, t->rendered, t->refused, t->shown, t->not_ready, t->cuts, t->jumps,
+             s_mode, t->pictures, t->built, t->skipped, s_why, t->rendered, t->refused, t->shown, t->extra, t->not_ready, t->cuts, t->jumps,
              s_before ? s_before->units : 0, s_before ? s_before->matrices : 0, s_before ? s_before->verts : 0,
              t->polygons, t->moved, t->flat2d, t->partial, t->ambiguous, t->no_previous, t->tris, t->mean_move,
              atomic_load(&s_compare_result), atomic_load(&s_compare_seen));

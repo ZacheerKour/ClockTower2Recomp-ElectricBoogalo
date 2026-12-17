@@ -84,6 +84,14 @@ are. See `docs/BRIEF.md` for how far it is.
    each picture; the main loop then calls `0x8007FF1C`. Position `0x800B7A5C`; the last 32 in a ring
    at `0x800D7AF8` (next one at `0x800B663C`), from which the fading trail is drawn.
 
+13. A monitor faster than 60 Hz (`provide_late` and `more` in `smooth.c`): with Present Thread on (off by default), the
+   engine asks for pictures at the monitor's own moments between two vblanks (display-rate slots,
+   `psxrecomp/docs/FRAME_GENERATION.md`). It asks right after a vblank and does not ask again, and at the
+   flip the game has not drawn the next picture yet. So there everything is one vblank later: the
+   half-way picture at the flip, the game's own at the repeat. The engine reads such a picture from
+   the buffer on the screen, so it is drawn there. With a shader on the engine does not ask, and the
+   60 Hz way is used. Check: `devtest.py fast`; `PSX_HOST_REFRESH_HZ=144` pretends to be such a monitor.
+
 Movies keep their own rate: a new picture every second vblank, exactly (measured at four points of
 the opening movie, `devtest.py movie`). Nothing of ours is shown in them.
 

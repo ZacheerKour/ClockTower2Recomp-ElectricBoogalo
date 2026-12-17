@@ -10,8 +10,8 @@ player's window, saves or settings.
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
                                              the first time, then from a save state), with its frame rate
-  python tools/devtest.py movie | states | wide | vulkan   only the check of the opening movie, of input after a save
-                                             state, of widescreen or of Vulkan (the last two need Pillow)
+  python tools/devtest.py movie | states | wide | vulkan | fast   only the check of the opening movie, of input after a save
+                                             state, of widescreen or Vulkan (both need Pillow), or of monitors faster than 60 Hz
   python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -120,7 +120,7 @@ def start(shown=False, keep=False, **more_env):
     with open(GAME / "run.log", "w") as log:
         args = [str(GAME / exe.name), "--no-launcher", "--game", "game.toml", "--disc", str(disc()),
                 "--memcard-dir", str(GAME / "saves"), "--debug-port", PORT]
-        env = dict(os.environ, PSX_DEBUG_SERVER="1", SDL_AUDIODRIVER="dummy", **more_env)
+        env = {"PSX_HOST_REFRESH_HZ": "60", **os.environ, "PSX_DEBUG_SERVER": "1", "SDL_AUDIODRIVER": "dummy", **more_env}   # not the real monitor's rate
         if shown:
             import hidden_desktop
             proc = hidden_desktop.Process(args, GAME, env, log)
@@ -485,6 +485,7 @@ def check():
     renderer_rows(expect)
     smooth_pictures(expect)
     smooth_precise(expect)
+    fast_monitor(expect)
     vulkan(expect)
     opening_movie(expect)
     state_input(expect)
@@ -586,6 +587,32 @@ def smooth_pictures(expect):
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def fast_monitor(expect):
+    """Pictures at the rate of a monitor faster than 60 Hz; the engine is only told it has one."""
+    for hz in 100, 144:
+        proc, d = start(PSX_HOST_REFRESH_HZ=str(hz), PSX_PRESENT_THREAD="1")
+        try:
+            gameplay(d)
+            walk(d, 110, 130)
+            d.wait(60)
+            extra, made, at, begun = smooth(d)["extra"], u32(d, PICTURES), d.frame(), time.time()
+            d.wait(240)
+            extra, made, ticks = smooth(d)["extra"] - extra, u32(d, PICTURES) - made, d.frame() - at
+            rate = (ticks + extra) / (time.time() - begun)
+            expect("a %d Hz monitor gets %d pictures per second, the game stays at 30" % (hz, hz),
+                   abs(rate - hz) < 0.04 * hz and abs(made * 2 - ticks) < 0.05 * ticks, (rate, made, ticks))
+            gameplay(d)
+            point(d, 20, 50)
+            d.hold("down")
+            d.wait(16)
+            tops = [top_of_white(p) for p in shown(d, 24)]
+            d.release()
+            expect("and the pointer moves on in every one of them", all(a < b for a, b in zip(tops, tops[1:])), tops)
+        finally:
+            stop(d)
+            proc.wait(15)
 
 
 def vulkan(expect):
@@ -861,8 +888,9 @@ if __name__ == "__main__":
         sys.exit(check())
     if cmd == "smooth":
         sys.exit(report(one(smooth_pictures) + one(smooth_precise)))
-    if cmd in ("movie", "states", "wide", "vulkan"):
-        sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen, "vulkan": vulkan}[cmd])))
+    if cmd in ("movie", "states", "wide", "vulkan", "fast"):
+        sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen, "vulkan": vulkan,
+                             "fast": fast_monitor}[cmd])))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":

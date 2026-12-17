@@ -102,7 +102,7 @@ Screenshots: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md#launcher).
 The game shows **60 different pictures a second**. In gameplay and real-time cutscenes
 the original draws 30; the port draws one half-way between each two, and the game still
 runs at its own speed. Turn it off under **PC Settings > Performance > Smooth Motion**.
-It needs the OpenGL renderer; the mouse pointer and movies keep the game's own rate.
+It needs the OpenGL renderer; movies keep the game's own rate.
 The render thread is on by default. If your GPU can't
 hold 60 fps at the default 4x render scale, set **PC Settings > Graphics >
 Render Scale** to **Automatic**. It draws at your screen's resolution and

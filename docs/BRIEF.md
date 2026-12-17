@@ -15,7 +15,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   `PAUSE_MENU_RE.md`.
 - `src/smooth/smooth.c` (hidden package `ct2.smooth`) watches the game draw and shows a
   half-way picture between each two. The Smooth Motion row (Performance page) turns it off;
-  the choice is an option of the package in `mods/state.toml`. Its hook sites are in `game.toml` and
+  On a monitor above 60 Hz it fills in more, and shows everything one vblank (17 ms) later; this needs the
+  Present Thread (off by default, see Next step) and no Shader. The choice is an option of the package in `mods/state.toml`. Its hook sites are in `game.toml` and
   `src/smooth/gte_*_sites.inc`; the lists must stay the same. Why and how: `FRAME_RATE_RE.md`.
 - Input: port 1 is a pad seat (keyboard plus any controller). `pcs_input_port_tick`
   plugs in a PS1 Mouse when the mouse moves and the pad again on a key or pad press.
@@ -35,8 +36,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. Scripted input, RTX 4070 SUPER | `ct2-aww.7`: fast monitors; `ct2-aww.4`: Vulkan |
-| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; left: Vulkan |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. With Present Thread on, 100 and 144 on a monitor of that rate (`devtest.py fast`, the engine only told so); not under a heavy graphics load. Scripted input, RTX 4070 SUPER | a person looking at a fast monitor; later chapters |
+| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; Vulkan stays off the menu, see Next step |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
@@ -60,7 +61,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
-- `devtest.py smooth`, `movie`, `states` and `wide` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
+- `devtest.py smooth`, `movie`, `states`, `wide`, `vulkan` and `fast` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
   Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
   any picture unlike both its neighbours; `options` compares render options in a still room. Output:
   `build/devtest/film/`. `PSX_DEBUG_PORT=4371` (or another) runs a second game beside the first.
@@ -107,6 +108,10 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   the same race did crash window resizing (d463c65).
 - `press` on the bench while the PS1 Mouse is in port 1: it goes out as a mouse packet, which has no Start. Send `host_key` first.
 - Held `host_key` in a hidden window: the pad never sees it, only our own menus and the change of device do.
+- A slow second now and then in a long run: it also happens without our changes while the owner plays another game on
+  this PC. Compare with a run on `PSX_HOST_REFRESH_HZ=60 PSX_PRESENT_THREAD=0` before looking for a cause.
+- Drawing a display-rate picture in its own buffer: the engine reads it from the buffer on the screen (empty pictures).
+- Filling in right after the flip without the later vblank: the next picture is not drawn yet and the engine asks only once.
 - Timing checks while another project compiles: 23 vblanks per second, four false failures. Look at the processor first.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
@@ -120,15 +125,24 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 ## Next step
 
-1. `ct2-aww.4`: 60 pictures on Vulkan, not measured. `build/debug` has it; the engine refuses it until game.toml says
-   `[video] offer_vulkan = true`. It drew the right picture at every shape; its window cannot be captured.
-2. `ct2-aww.7`: pictures at the monitor's own rate. The owner's monitor is 100 Hz (engine log), where 60 do not divide
-   evenly. The engine has display-rate slots (`psxrecomp/docs/FRAME_GENERATION.md`); `smooth.c` passes no prepare callback.
-   `PSX_HOST_REFRESH_HZ=144` pretends to be such a monitor. Post effects are not armed there.
-3. `ct2-7zx.8`: `Play.exe` is plain Win32 with no keyboard or pad control or DPI and closes when the game starts;
-   `launcher/` (SDL) has all three.
-4. `ct2-0jq`: `docs/PLAYTEST.md`, a clean clone that reaches gameplay. Then `ct2-8b6`: textures.
+1. `ct2-aww.7`, open: the code is in, behind Present Thread. Off by default because with another game using up to 77% of the
+   graphics card it fell to 75-81 pictures at 100 and 144 Hz and lost half-way pictures, while the old way kept its 60. With
+   the card free it gave 100/120/144 and no odd picture (rooms, a chase, 16:9, Wobble Fix). The full check was
+   53/60 under that load, so run it again with the card free, compare old and new under load (where are pictures lost:
+   `render_thread`, `timed_skipped`), then decide the default: `present_thread = true` in game.toml and
+   `PRESENT_THREAD TOGGLE(1, ...)` in `pcs_settings.cpp`, README and `PERFORMANCE.md`. Probes: `build/devtest/vk/` (`fast.py`, `soak.py`).
+2. `ct2-7zx.8`, the launcher. Read, nothing written yet. Plan: `ClockTower2.exe` (SDL; pad, keyboard, mouse, DPI, title
+   style) is already built into `build/quick`, so `Play.exe` stays the setup window only and opens it when setup succeeds
+   (`OnPrepFinished` -> `--no-default-search --disc <path>`, as the last lines of `quick_start.ps1` do), then closes; its
+   PLAY button and Ready state go. Also Enter = Browse, and per-monitor DPI (`WM_DPICHANGED`). In `launcher/src/main.cpp`:
+   wait for the game hidden and come back with a message when it ends with an error (SDL gives no exit code for a process
+   started with the BACKGROUND property; the engine writes `psx_last_run_report.json` in the game folder), copy the memory
+   cards before each start, a picture from the player's own disc behind the menu (which file on the disc: not looked for).
+   Then `devtest.py play-exe`, `devtest.py launcher`, commit `Play.exe`.
+3. `ct2-0jq`: `docs/PLAYTEST.md`, a clean clone that reaches gameplay. Then `ct2-8b6`: textures.
 
+Vulkan is measured (60 pictures, `devtest.py vulkan`) and stays off the menu: no Shader, no Render Thread, no more than
+60 there, and players' builds do not contain it. `offer_vulkan = true` in game.toml turns it on for a build that has it.
 Shader row (Display page): Off, Sharp, Vivid, Film; files in `mods/preloaded/packages/ct2.pc-settings/1.0.0/shaders`.
 HDR: the engine has none (`ct2-pn3.2`). High DPI: the game window asks Windows for it, not tried on such a screen.
 On Game Over the pointer moves 30 times per second: that screen is flat and gets no half-way picture.

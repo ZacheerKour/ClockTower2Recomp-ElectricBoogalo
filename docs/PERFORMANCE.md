@@ -22,7 +22,7 @@ the image is shown on.
 | Graphics > Render Scale | 4x | Sharp on every screen and light for any real GPU. |
 | Graphics > Render Scale = **Automatic** | | Draws at your screen's own resolution and lowers the scale, down to the original 1x if needed, whenever a frame would be late, then raises it again. Use this for a GPU that can't hold 60 fps at a fixed scale. |
 | Performance > Render Thread | **On** | Rendering runs on its own thread at the same time as the game, so a frame costs the longer of the two instead of both added together. |
-| Performance > Present Thread | Off | Hands the final swap to another thread. It helps where the swap itself blocks (macOS), but adds up to one frame of latency. |
+| Performance > Present Thread | Off | Hands the final swap to another thread. It helps where the swap itself blocks (macOS), but adds up to one frame of latency. On a monitor above 60 Hz, Smooth Motion then draws pictures at the monitor's own rate, one tick (17 ms) later. That is new: under a heavy graphics load it fell below 60, so it is off until measured further. |
 | Display > VSync | On | |
 
 `game.toml` ships the two values that make this work:
