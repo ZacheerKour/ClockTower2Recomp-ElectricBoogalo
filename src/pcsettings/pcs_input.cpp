@@ -70,6 +70,7 @@ int g_click = 0, g_click_age = 0;
 
 /* Port 1 as a PS1 Mouse (pcs_input_port_tick). */
 bool g_port_mouse = false;
+bool g_port_ours = true;        /* port_is_ours() at the last vblank */
 bool g_pad_screen = true;       /* our hooks drive this screen: keep the pad */
 bool g_capture_wanted = true;   /* Ctrl+F10 */
 SDL_Window* g_captured = nullptr;   /* window we put in relative mode */
@@ -513,6 +514,13 @@ int pcs_input_next(void) {
 
 void pcs_input_flush(void) { g_q_head = g_q_tail = 0; }
 
+void pcs_input_savestate_loaded(void) {
+    pcs_input_flush();
+    /* The state also restored what was in port 1. Left alone, a mouse from it would count as the
+     * player's own choice of seat, and neither the mouse nor the pad would reach the game. */
+    if (g_port_ours) g_port_mouse = sio_get_port_device(0) == SIO_DEVICE_MOUSE;
+}
+
 void pcs_input_tick(void) {
     sync_cursor();
     /* Without an attached provider (Vulkan, software renderer) take the
@@ -533,6 +541,7 @@ void pcs_input_tick(void) {
 
 void pcs_input_port_tick(int pad_screen) {
     g_pad_screen = pad_screen != 0;
+    g_port_ours = port_is_ours();
     if (g_port_mouse) {
         if (port_mouse_allowed()) sio_set_port_device(0, SIO_DEVICE_MOUSE);   /* a hotplug re-asserts the pad */
         else port_use_pad();

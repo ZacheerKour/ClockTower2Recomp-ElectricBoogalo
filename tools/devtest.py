@@ -10,6 +10,7 @@ player's window, saves or settings.
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
                                              the first time, then from a save state), with its frame rate
+  python tools/devtest.py movie | states     only the check of the opening movie, or of input after a save state
   python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -17,6 +18,7 @@ player's window, saves or settings.
 Everything it writes stays in build/devtest (ignored by git): game/ is the staged
 copy with its own saves and settings, shots/ the latest captures, results.log one
 line per check run. The game runs in a hidden window with the sound off.
+PSX_DEBUG_PORT=4371 (or any other) runs a second game beside the first.
 """
 import csv
 import json
@@ -33,7 +35,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from ct2drive import Driver  # noqa: E402
 
 BUILD, WORK = ROOT / "build/debug", ROOT / "build/devtest"
-GAME, SHOTS = WORK / "game", WORK / "shots"
+PORT = os.environ.get("PSX_DEBUG_PORT", "4370")     # another port is another game beside the first, with its own folder
+GAME, SHOTS = WORK / ("game" if PORT == "4370" else "game-" + PORT), WORK / "shots"
 NAME = "Clock_Tower_II_-_The_Struggle_Within"
 PORT_TYPE = 0x8007314A      # the game's type of port 1: 0 pad, 1 PS1 Mouse
 POINTER = 0x8006F104        # title pointer: s16 x, y
@@ -80,7 +83,27 @@ def build():
     return code
 
 
-def start(shown=False, keep=False):
+def dev_exe():
+    exe = next((p for p in (BUILD / (NAME + ".exe"), BUILD / NAME) if p.is_file()), None)
+    if not exe:
+        sys.exit("devtest: no dev build; run 'devtest.py build' first")
+    return exe
+
+
+def stage():
+    """A fresh copy of the game with default settings."""
+    exe = dev_exe()
+    shutil.rmtree(GAME, ignore_errors=True)
+    (GAME / "saves").mkdir(parents=True)
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    for item in (exe.name, NAME + ".execution.json", "psx_game_version.txt"):
+        shutil.copy2(BUILD / item, GAME)
+    for item in ("assets", "bios", "mods"):
+        shutil.copytree(BUILD / item, GAME / item, ignore=shutil.ignore_patterns("state.toml"))
+    shutil.copy2(ROOT / "game.toml", GAME)
+
+
+def start(shown=False, keep=False, **more_env):
     """Stage a fresh copy with default settings and start it; returns (process, Driver).
     shown: in a real window, on a Windows desktop the player does not see.
     keep: the copy as the last run left it, with its settings."""
@@ -89,22 +112,13 @@ def start(shown=False, keep=False):
         sys.exit("devtest: a game already answers on the debug port; run 'devtest.py stop' first")
     except OSError:
         pass
-    exe = next((p for p in (BUILD / (NAME + ".exe"), BUILD / NAME) if p.is_file()), None)
-    if not exe:
-        sys.exit("devtest: no dev build; run 'devtest.py build' first")
+    exe = dev_exe()
     if not keep:
-        shutil.rmtree(GAME, ignore_errors=True)
-        (GAME / "saves").mkdir(parents=True)
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        for item in (exe.name, NAME + ".execution.json", "psx_game_version.txt"):
-            shutil.copy2(BUILD / item, GAME)
-        for item in ("assets", "bios", "mods"):
-            shutil.copytree(BUILD / item, GAME / item, ignore=shutil.ignore_patterns("state.toml"))
-        shutil.copy2(ROOT / "game.toml", GAME)
+        stage()
     with open(GAME / "run.log", "w") as log:
         args = [str(GAME / exe.name), "--no-launcher", "--game", "game.toml", "--disc", str(disc()),
-                "--memcard-dir", str(GAME / "saves")]
-        env = dict(os.environ, PSX_DEBUG_SERVER="1", SDL_AUDIODRIVER="dummy")
+                "--memcard-dir", str(GAME / "saves"), "--debug-port", PORT]
+        env = dict(os.environ, PSX_DEBUG_SERVER="1", SDL_AUDIODRIVER="dummy", **more_env)
         if shown:
             import hidden_desktop
             proc = hidden_desktop.Process(args, GAME, env, log)
@@ -235,14 +249,15 @@ def walk(d, x, y):
     raise TimeoutError("the pointer did not reach %d,%d; it is at %d,%d, in game: %s" % (x, y, px + 256, py + 120, in_game(d)))
 
 
-def shown(d, n=32):
-    """The next n pictures the player sees (at most 32): [(width, height, time in ns, RGBA hex)]."""
+def shown(d, n=32, seconds=10):
+    """The next n pictures the player sees (at most 32): [(width, height, time in ns, RGBA hex)].
+    Fewer when nothing on the screen changes for that many seconds."""
     d.c.call("present_seq", start=n)
-    for _ in range(200):
+    for _ in range(int(seconds * 20)):
         if d.c.call("present_seq")["count"] >= n:
             break
         time.sleep(0.05)
-    got = [d.c.call("present_seq", get=i) for i in range(n)]
+    got = [d.c.call("present_seq", get=i) for i in range(min(n, d.c.call("present_seq")["count"]))]
     return [(g["w"], g["h"], g["t"], g["rgba"]) for g in got]
 
 
@@ -372,6 +387,8 @@ def check():
     proc.wait(15)
     smooth_pictures(expect)
     smooth_precise(expect)
+    opening_movie(expect)
+    state_input(expect)
     if os.name == "nt":
         screen_modes(expect, saved)
     return report(results)
@@ -458,6 +475,71 @@ def smooth_precise(expect):
             proc.kill()
 
 
+def state_input(expect):
+    """A save state made with the mouse plugged in must not leave the game deaf after loading it."""
+    def moved(act):
+        before = d.read("0x%08x" % GAME_POINTER, 4)
+        act()
+        d.wait(10)
+        return d.read("0x%08x" % GAME_POINTER, 4) != before
+
+    def mouse():
+        for _ in range(8):
+            d.c.call("mod_cmd", name="pcs_rel", args="10 4 0")
+            d.wait(2)
+
+    proc, d = start()
+    try:
+        gameplay(d)
+        mouse()
+        with_mouse = u16(d, PORT_TYPE) == 1 and savestate(d, "save")
+        key(d, "Down")
+        expect("a save state is made with the mouse, the pad comes back", with_mouse and u16(d, PORT_TYPE) == 0, pcs(d))
+        savestate(d, "load")
+        d.wait(10)
+        expect("after loading it the mouse moves the pointer", moved(mouse), pcs(d))
+        key(d, "Down")
+        expect("and so does the pad after a key press", moved(lambda: d.press("left", frames=15)), pcs(d))
+    except (OSError, ValueError, TimeoutError) as e:
+        expect("the save state check runs to the end", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def opening_movie(expect):
+    """Movies keep their own rate: a new picture every second vblank, and nothing of ours between them."""
+    proc, d = start(PSX_DISPLAY_RING="1")               # the runtime then keeps the last 64 vblanks
+    try:
+        while d.frame() < 1500:
+            time.sleep(0.1)
+        last, changed, path = None, [], SHOTS / "movie.png"
+        newest = d.c.call("display_ring_stats")["newest_frame"]
+        for f in range(newest - 56, newest):
+            movie = d.c.call("display_ring_get", frame=f, path=str(path))
+            if not movie["ok"]:
+                raise ValueError(movie)
+            picture = path.read_bytes()
+            if last not in (None, picture):
+                changed.append(f)
+            last = picture
+        gaps = [b - a for a, b in zip(changed, changed[1:])]
+        expect("the opening movie shows 30 pictures per second, evenly",
+               movie["depth24"] == 1 and len(gaps) > 20 and gaps.count(2) >= len(gaps) - 2, gaps)
+        expect("with no half-way pictures in it", smooth(d)["shown"] == 0, smooth(d))
+    except (OSError, ValueError, KeyError, TimeoutError) as e:
+        expect("the movie check runs to the end", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def screen_modes(expect, saved):
     """Needs a window that is really shown, so it has a game of its own."""
     def width():
@@ -522,6 +604,8 @@ if __name__ == "__main__":
         sys.exit(check())
     if cmd == "smooth":
         sys.exit(report(one(smooth_pictures) + one(smooth_precise)))
+    if cmd in ("movie", "states"):
+        sys.exit(report(one(opening_movie if cmd == "movie" else state_input)))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":

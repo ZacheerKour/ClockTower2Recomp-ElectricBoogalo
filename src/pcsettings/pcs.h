@@ -146,6 +146,7 @@ int  pcs_input_is_open(void);
 int  pcs_input_next(void);
 void pcs_input_tick(void);                    /* once per frame */
 void pcs_input_flush(void);
+void pcs_input_savestate_loaded(void);
 int  pcs_input_last_device(void);
 int  pcs_input_pad_style(void);
 /* Test bench: treat every controller as this style (-1: detect again). */

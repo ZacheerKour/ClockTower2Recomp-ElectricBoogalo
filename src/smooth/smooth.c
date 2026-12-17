@@ -229,7 +229,7 @@ typedef struct Draw {
     const Unit *unit;
     uint32_t packet;            /* address of the command being drawn */
     double total_move;
-    int failed;
+    int failed, fill;
 } Draw;
 
 /* z: depth for perspective texturing, 0 = none. dz: how much nearer or farther half-way is. */
@@ -351,7 +351,7 @@ static void triangle(Draw *d, const PsxPresentationMaterial *m, const Corner *c,
     }
     if (near > 0) t->flags = 0;
     const int textured = (m->flags & PSX_PRESENTATION_TEXTURED) != 0;
-    const int accurate = gl_renderer_accurate_blending();
+    const int full_range = d->fill && !gl_renderer_accurate_blending();     /* as the renderer stores fills */
     for (int i = 0; i < 3; i++) {
         const Corner *k = &c[corner[i]];
         PsxPresentationDrawVertex *v = &t->vertices[i];
@@ -361,7 +361,7 @@ static void triangle(Draw *d, const PsxPresentationMaterial *m, const Corner *c,
         v->color[3] = 1;
         for (int j = 0; j < 3; j++) {
             const int value = (k->color >> (8 * j)) & 255;
-            v->color[j] = textured ? value / 255.0f : accurate ? (value & 0xF8) / 255.0f : (value >> 3) / 31.0f;
+            v->color[j] = textured ? value / 255.0f : full_range ? (value >> 3) / 31.0f : (value & 0xF8) / 255.0f;
         }
         if (textured) { v->uv[0] = (float)us[i]; v->uv[1] = (float)vs[i]; }
     }
@@ -542,6 +542,7 @@ static void fill(Draw *d, const uint32_t *w) {
     all.clip[2] = 1023;
     all.clip[3] = 511;
     all.mask = 0;
+    all.fill = 1;
     Corner c[4];
     memset(c, 0, sizeof c);
     for (int i = 0; i < 4; i++) {

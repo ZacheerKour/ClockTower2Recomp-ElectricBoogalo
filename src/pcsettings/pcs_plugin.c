@@ -38,7 +38,7 @@ static void pcs_activate(void) {
 static void pcs_savestate_loaded(void) {
     pcs_title_reset();
     pcs_pause_reset();
-    pcs_input_flush();
+    pcs_input_savestate_loaded();
 }
 
 static void pcs_vblank(void) {
