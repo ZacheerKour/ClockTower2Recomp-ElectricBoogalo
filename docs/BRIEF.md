@@ -140,6 +140,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - `0x8006F344` as a 60 Hz clock: it goes up about 64 times a second. Pictures (`0x8006F350`) are exact.
 - Trying a texture pack after loading a save state: 0 of 834,349 draws used it, because the state does not say which textures
   were loaded. Start with New Game: 83% in the hall. The Texture Filter choice Stable looks the same as Nearest in a still room.
+- Judging a texture pack by one picture, or by the engine's `applied_draws`: with Smooth Motion every other picture lacks the pack while
+  the count says all is well. `tools/textures.py` takes its picture without Smooth Motion and then counts the ones that differ.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
 - Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
@@ -152,15 +154,15 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 ## Next step
 
-1. `ct2-8b6`, textures: both routes are compared. Native: the Texture Filter row has xBR (and Off = Nearest): stair-steps on slanted
-   edges go, 60 pictures a second; it works only where a texel covers 2 or more window pixels, so it hardly shows at 960x720. Pack:
-   the engine's `psx.enhancement.hd-textures` package works here, 118-120 textures from the hall (most 60x60, 16 colours), 83% of what is
-   drawn there, 60 pictures a second with a pack enlarged 4 times with a plain filter. Left: the AI upscaler. **Waits for the
-   owner's yes** to download `realesrgan-ncnn-vulkan-20220424-windows.zip` (45,474,481 bytes, BSD-3, from the v0.2.5.0 release of
-   github.com/xinntao/Real-ESRGAN). Then: enlarge `build/devtest/textures/found`, compare with `tools/textures.py`, show the owner, and
-   only then build it in (collect while playing, enlarge on the player's PC, a PC Settings row with Off, nothing shipped).
+1. `ct2-8b6`, textures: compared, **waits for the owner's choice**. xBR (Texture Filter row, Nearest = off): stair-steps on slanted edges
+   go, the same in the half-way pictures, 60 a second; it works only where a texel covers 2 or more window pixels. AI packs (the engine's
+   `psx.enhancement.hd-textures` with Real-ESRGAN, downloaded with the owner's yes to `build/devtest/upscaler/`; 118 textures in 1 to
+   4 seconds, 83% of what is drawn in the hall): x4plus is sharp but invents lines on walls and in pictures, animevideov3 is soft and
+   true. **But with Smooth Motion a pack flickers**: the half-way pictures show the original textures, because the engine's
+   `PsxPresentationMaterial` has no field for a replacement. So a pack needs Smooth Motion off (30 pictures), or a change in the engine.
+   Advice: xBR only, until the engine can do it. Picture: `build/devtest/textures/compare.png` (brightened 1.5 times).
 2. Nothing else is ready that does not need the owner or the engine's authors (`ct2-33k.8`, `ct2-dqg`, `ct2-pn3.2`).
-3. Questions for the owner: the download above; a push of this branch; a look at their fast monitor; a play test with `docs/PLAYTEST.md`.
+3. Questions for the owner: the choice above; a push of this branch; a look at their fast monitor; a play test with `docs/PLAYTEST.md`.
 4. Tell the owner: their own settings.toml may still say
    `present_thread = false`: turn the row on (Performance page) and look at their 100 Hz monitor. `build/quick` is older.
 
