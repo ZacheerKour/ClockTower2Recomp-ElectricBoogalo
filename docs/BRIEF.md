@@ -31,12 +31,12 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   failure and `Play.exe` shows that text. `Play.exe` runs it in a kill-on-close job.
 - After changing `tools/bootstrap.cpp`, run `devtest.py play-exe` and commit `Play.exe`.
 
-## Goals (2026-12-16)
+## Goals (2026-12-17)
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: a chase |
-| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio row done; Vulkan row (`ct2-33k.7`) |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. Scripted input, RTX 4070 SUPER | `ct2-aww.7`: fast monitors; `ct2-aww.4`: Vulkan |
+| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 (`ct2-33k.11`), Vulkan |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
@@ -71,6 +71,10 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - `python tools/devtest.py gameplay` starts a hidden game in the first playable room: 2.5
   minutes the first time, then 9 seconds from a save state in `build/devtest/gameplay.pst`.
   It also loaded in later builds on 2026-12-16; if one refuses it, the bench drives there again.
+- `devtest.chase(d)` brings the girl with the knife into the bathroom, `send_chaser(d, who)` an enemy into most
+  rooms: `FRAME_RATE_RE.md`, "Reaching a chase". States: `build/devtest/chase/sb0.pst` (girl), `ss4.pst` (zombie).
+  A chase is over in seconds, so film it with `explore <s> <seed> <option> <state> 6`: loads it again every 6 clips.
+- `present_seq` is taken before the shaders run. To see a shader use `window_picture` (`present_shot`).
 - `python tools/exe_dis.py` reads code in the main executable; with `--ram` it reads a
   `devtest.py dump`, which has the in-game module too. The debug server's write trace
   (`wtrace_*`) shows which code wrote an address; its function trace is empty in this build.
@@ -114,26 +118,24 @@ a message. If the message does not appear, the key is not reaching the window.
 
 - Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
   picture. Use the median of all vertices, and movement in the room for one object.
+- Calling a picture odd at 0.8 of the step over two: a fast pan past stripes reaches 0.83. The limit is 0.9.
+- Clicking again and again on the same spot to walk Alyssa: she stops when a click lands on her.
 - Timing a movie by polling screenshots or `video_info`: it misses flips and looks uneven.
 - Dithering off: the half-way picture differs by 1 of 255 in one small patch. Not visible, left as it is.
 - Filming with `mode 2`: half-way pictures are not shown in it, so a flicker check passes whatever happens.
 
 ## Next step
 
-1. `ct2-aww.3` (claimed): reach a chase and film it. The slow SC clips are explained: the game waits for the disc after the
-   chapter card (91 vblanks) and behind a door (50). No chase yet. `build/devtest/chase/REPORT.md` has the character slots
-   (`0x800D95F8`, 4 of 132 bytes), the event interpreter (`0x80092B48`, commands of 16 bytes, handlers at `0x800B5C8C`) and the next
-   idea: force each event of a room and photograph it. `chase/mon.py` walks about and logs the slots; never run yet.
-   Save states: `build/devtest/warp/`.
-2. `ct2-pn3.1`: the engine has a chain of effect shaders (`[video] post_shader`, `psxrecomp/docs/POST_EFFECTS.md`, OpenGL only) that
-   our menu does not offer; the debug command `post_shader` switches it live. No preset files come with it. Idea: a Display row
-   with a sharpening preset of our own. Not checked yet: how it looks on half-way pictures, HDR, 120 Hz and more.
-3. Pointer inside the Pause Menu: not looked at whether it moves 60 times per second.
-4. `ct2-aww.4` (Vulkan: `build/debug` now has it; the engine refuses it until game.toml says `[video] offer_vulkan = true`. It drew the
-   right picture at every shape; its window cannot be captured, 60 pictures not measured), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
-   bead on shaders and monitor types.
+1. `ct2-aww.4`: 60 pictures on Vulkan, not measured. `build/debug` has it; the engine refuses it until game.toml says
+   `[video] offer_vulkan = true`. It drew the right picture at every shape; its window cannot be captured.
+2. `ct2-aww.7`: pictures at the monitor's own rate. The owner's monitor is 100 Hz (engine log), where 60 do not divide
+   evenly. The engine has display-rate slots (`psxrecomp/docs/FRAME_GENERATION.md`); `smooth.c` passes no prepare callback.
+   `PSX_HOST_REFRESH_HZ=144` pretends to be such a monitor. Post effects are not armed there.
+3. `ct2-7zx.8`: `Play.exe` is plain Win32 with no keyboard or pad control or DPI and closes when the game starts;
+   `launcher/` (SDL) has all three.
+4. `ct2-0jq`: `docs/PLAYTEST.md`, a clean clone that reaches gameplay. Then `ct2-8b6`: textures.
 
-`ct2-33k.7`: the blank Renderer row comes from a saved `vulkan` while the menu offers two choices
-(`pcs_setting_info`). `ct2-33k.8`: our own saves of settings.toml are atomic; the engine's
-(`psx_video_apply_live`) are not and need an upstream fix. For `ct2-7zx.8`: `Play.exe` is plain Win32
-with no keyboard or pad control and closes when the game starts; `launcher/` (SDL) has both, and DPI.
+Shader row (Display page): Off, Sharp, Vivid, Film; files in `mods/preloaded/packages/ct2.pc-settings/1.0.0/shaders`.
+HDR: the engine has none (`ct2-pn3.2`). High DPI: the game window asks Windows for it, not tried on such a screen.
+On Game Over the pointer moves 30 times per second: that screen is flat and gets no half-way picture.
+`ct2-33k.8`: our own saves of settings.toml are atomic; the engine's (`psx_video_apply_live`) need an upstream fix.

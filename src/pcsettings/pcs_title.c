@@ -756,12 +756,17 @@ void pcs_title_activate(void) {
 
 /* For the test command. */
 void pcs_title_status(char *out, int cap) {
+    const PcsPageDef *page = g_pcs.open ? pcs_page(g_pcs.page) : NULL;
+    const PcsRow *row = page && g_pcs.cursor >= 0 && g_pcs.cursor < page->count ? &page->rows[g_pcs.cursor] : NULL;
+    char value[64] = "";
+    if (row && row->kind == PCS_ROW_VALUE) pcs_row_value(row, 1, value, sizeof value);
     snprintf(out, (size_t)cap,
              "{\"active\":%d,\"arena\":%u,\"resident\":%d,\"options\":%d,\"pc_row\":%d,"
              "\"cursor\":%d,\"open\":%d,\"page\":%d,\"row\":%d,\"scroll\":%d,\"capture\":%d,"
-             "\"notice\":\"%s\",\"input_open\":%d,%s}",
+             "\"value\":\"%s\",\"restart\":%d,\"notice\":\"%s\",\"input_open\":%d,%s}",
              s_active, s_arena, title_resident(), pcs_title_options_open(), s_pc_row,
              (int)rd32(G_CURSOR), g_pcs.open, g_pcs.page, g_pcs.cursor, g_pcs.scroll,
-             g_pcs.capture_bind, g_pcs.notice_frames > 0 && g_pcs.notice_caps ? g_pcs.notice_caps : "",
+             g_pcs.capture_bind, value, value[0] ? pcs_setting_pending_restart(row->id) : 0,
+             g_pcs.notice_frames > 0 && g_pcs.notice_caps ? g_pcs.notice_caps : "",
              pcs_input_is_open(), pcs_input_debug());
 }

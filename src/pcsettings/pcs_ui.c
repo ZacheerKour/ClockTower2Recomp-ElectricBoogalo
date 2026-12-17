@@ -38,6 +38,7 @@ static const PcsRow kDisplay[] = {
     V(PCS_S_CRT, "TV LOOK", "TV Look"),
     V(PCS_S_SCANLINES, "SCANLINES", "Scanlines"),
     V(PCS_S_SCANLINE_STRENGTH, "LINE DEPTH", "Scanline Depth"),
+    V(PCS_S_SHADER, "SHADER", "Shader"),
     DEFAULTS, EXIT,
 };
 static const PcsRow kGraphics[] = {

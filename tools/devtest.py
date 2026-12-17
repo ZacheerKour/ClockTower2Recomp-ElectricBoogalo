@@ -46,6 +46,7 @@ CUT_STATE = WORK / "cut.pst"         # the same, in the first cutscene, seconds 
 SLOT = GAME / "saves/openbios/state_800157F0_slot00.pst"
 FRAME_END, PAUSE_STATE = 0x8007E424, 0x800D84E0     # in-game module, see docs/FRAME_RATE_RE.md
 PICTURES, SYNC_WAIT = 0x8006F350, 0x8006F368
+STORY = 0x800708C8          # the story's state: +340 who hunts, +344 flags, +352 steps until they come, +364 room
 GAME_POINTER = 0x800B7A5C   # gameplay pointer: s16 x, y from the middle of the picture
 
 
@@ -232,6 +233,35 @@ def gameplay(d):
     raise TimeoutError("gameplay not reached")
 
 
+def send_chaser(d, who=0):
+    """What the game does when its random hunt timer runs out: that enemy follows through the door Alyssa came in by.
+    She must have left the door, and some rooms (the hall is one) never let an enemy in. See docs/FRAME_RATE_RE.md."""
+    for offset, value in (340, who), (352, 1), (344, u32(d, STORY + 344) | 2):
+        d.c.call("write_bulk", addr="0x%08x" % (STORY + offset), hex=struct.pack("<I", value).hex())
+
+
+def chase(d):
+    """Alyssa goes into the bathroom beside the hall and the girl with the knife comes after her."""
+    gameplay(d)
+    for x, y in [(145, 140)] * 2 + [(145, 130)] * 4:    # the camera turns on the way to the door
+        walk(d, x, y)
+        d.wait(30)
+    for _ in range(60):
+        if u32(d, STORY + 364) == 2 and not u32(d, STORY + 344) & 1:    # in, and no scene is playing
+            break
+        d.wait(10)
+    else:
+        raise TimeoutError("the bathroom was not reached; room %d" % u32(d, STORY + 364))
+    send_chaser(d)
+    for _ in range(20):
+        walk(d, 180, 185)                               # away from the door; ignored while the room fades in
+        for _ in range(6):
+            if u32(d, STORY + 344) & 4:
+                return
+            d.wait(5)
+    raise TimeoutError("nobody came; flags %x" % u32(d, STORY + 344))
+
+
 def smooth(d, args=""):
     """src/smooth: "mode 0|1|2" or "compare"; returns its counts."""
     return json.loads(d.c.call("mod_cmd", name="smooth", args=args)["reply"])
@@ -317,6 +347,19 @@ def row(d, target):
         if at == target:
             return
         key(d, "Down" if at < target else "Up", 4)
+
+
+def open_settings(d, page):
+    """From the title: Options, PC Settings, a page."""
+    title_menu(d)
+    move(d, 256, 120)
+    click(d)
+    for what in ("move", "left"):
+        d.c.call("mod_cmd", name="pcs_mouse", args="256 164 " + what)
+        d.wait(4)
+    d.wait(40)
+    row(d, page)
+    key(d, "Return", 12)
 
 
 def window_picture(d, name):
@@ -406,8 +449,12 @@ def check():
             row(d, r); key(d, "Right")
         d.wait(20)
         expect("Display changes are saved", "crt_filter" in saved() and "antialiasing" in saved(), saved())
-        row(d, 10); key(d, "Return"); key(d, "Return", 28)    # Defaults, confirm
+        row(d, 11); key(d, "Return"); key(d, "Return", 28)    # Defaults, confirm
         expect("Display defaults are saved", "crt_filter" not in saved() and "antialiasing" not in saved(), saved())
+        for name in "sharp", "vivid", "film":
+            row(d, 10); key(d, "Right", 30)                   # Shader
+            seen = d.c.call("post_shader")
+            expect("the Shader row puts %s on at once" % name, seen["loaded"] and name in seen["path"], seen)
         key(d, "Escape", 12)
         row(d, 2); key(d, "Return", 12)                       # Performance
         row(d, 4); key(d, "Right", 12)                        # Smooth Motion: Off
@@ -428,11 +475,14 @@ def check():
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+    (GAME / "settings.toml").write_text(saved().replace('"software"', '"opengl"'), encoding="utf-8")    # shaders need it
     proc, d = start(keep=True)
     d.wait(60)
     expect("Smooth Motion is still off at the next start", smooth(d)["mode"] == 0, smooth(d))
+    expect("and the shader is still on", d.c.call("post_shader")["loaded"] == 1, d.c.call("post_shader"))
     stop(d)
     proc.wait(15)
+    renderer_rows(expect)
     smooth_pictures(expect)
     smooth_precise(expect)
     opening_movie(expect)
@@ -441,6 +491,29 @@ def check():
     if os.name == "nt":
         screen_modes(expect, saved)
     return report(results)
+
+
+def renderer_rows(expect):
+    """Rows that depend on the renderer the game was started with."""
+    def started(renderer, page, at):
+        stage()
+        (GAME / "settings.toml").write_text('settings_format = 2\n[video]\nrenderer = "%s"\n' % renderer, encoding="utf-8")
+        game, d = start(keep=True)
+        open_settings(d, page)
+        row(d, at)
+        return game, d
+
+    for renderer, page, at, name, ok in (
+            ("vulkan", 2, 1, "a saved Vulkan this build does not offer shows as OpenGL", lambda s: s["value"] == "OPENGL"),
+            ("software", 1, 1, "Render Scale waits for a restart on the Software renderer", lambda s: s["restart"] == 1)):
+        proc, d = started(renderer, page, at)
+        try:
+            if renderer == "software":
+                key(d, "Right", 12)
+            expect(name, ok(pcs(d)), pcs(d))
+        finally:
+            stop(d)
+            proc.wait(15)
 
 
 def smooth_pictures(expect):
@@ -477,6 +550,17 @@ def smooth_pictures(expect):
         tops = [top_of_white(p) for p in shown(d, 16)]
         d.release()
         expect("the pointer moves in every picture", all(a < b for a, b in zip(tops, tops[1:])), tops)
+        chase(d)
+        made, at = u32(d, PICTURES), d.frame()
+        seen = shown(d)
+        made, ticks = u32(d, PICTURES) - made, d.frame() - at
+        steps = [apart(a, b) for a, b in zip(seen, seen[1:])]
+        new = sum(x > 0 for x in steps) * 1e9 / (seen[-1][2] - seen[0][2])
+        odd = [i + 1 for i, (a, b) in enumerate(zip(seen, seen[2:]))    # as in film.py; the door is dark
+               if min(steps[i], steps[i + 1]) > max(0.2, 0.9 * apart(a, b))]
+        d.shot(str(SHOTS / "chase.png"))
+        expect("60 different pictures per second while an enemy comes in, the game at 30 and no odd picture",
+               abs(new - 60) < 2 and abs(made * 2 - ticks) < 0.05 * ticks + 2 and not odd, (new, made, ticks, odd))
         before_cut(d)                                   # twice: find the cut, then film it
         begin, cuts = u32(d, PICTURES), smooth(d)["cuts"]
         for _ in range(400):
@@ -524,14 +608,7 @@ def widescreen(expect):
         stop(d)
         proc.wait(15)
         proc, d = start()
-        title_menu(d)
-        move(d, 256, 120)
-        click(d)                                              # Options
-        for what in ("move", "left"):
-            d.c.call("mod_cmd", name="pcs_mouse", args="256 164 " + what)
-            d.wait(4)
-        d.wait(40)
-        row(d, 0); key(d, "Return", 12)                       # Display
+        open_settings(d, 0)                                   # Display
         row(d, 3); key(d, "Right", 20)                        # Aspect: 16:9
         d.shot(str(SHOTS / "display.png"))
         info = d.c.call("video_info")

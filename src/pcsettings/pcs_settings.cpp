@@ -38,6 +38,7 @@
 
 extern "C" void psx_video_set_scanlines(int on, float strength);  // main.cpp
 extern "C" int  psx_video_get_scanlines(float* strength);         // main.cpp
+extern "C" void gl_renderer_set_post_shader(const char* path);    // gpu_gl_renderer.h; at once, "" = none
 extern "C" int  psx_debug_window_size(int w, int h);              // main.cpp; drains render thread first
 extern "C" int  psx_debug_display_aspect(int num, int den, int adaptive);   // main.cpp; every renderer, at once
 
@@ -97,6 +98,11 @@ const int kVsyncValues[] = {0, 1, -1};
 const char* const kCrtCaps[] = {"OFF", "CRT", "COMPOSITE", "TRINITRON"};
 const char* const kCrtText[] = {"Off", "CRT", "Composite", "Trinitron"};
 const char* const kCrtIds[] = {"raw", "crt", "composite", "trinitron"};
+/* Files of this package: the engine reads the path from the game's folder at the next start. */
+const char* const kShaderCaps[] = {"OFF", "SHARP", "VIVID", "FILM"};
+const char* const kShaderText[] = {"Off", "Sharp", "Vivid", "Film"};
+#define SHADER(name) "mods/bundled/ct2.pc-settings/1.0.0/shaders/" name ".pfx"
+const char* const kShaderIds[] = {"", SHADER("sharp"), SHADER("vivid"), SHADER("film")};
 const char* const kResCaps[] = {"1X", "2X", "3X", "4X", "5X", "6X", "8X", "AUTO"};
 const char* const kResText[] = {"1x (Original)", "2x", "3x", "4x", "5x", "6x", "8x", "Automatic"};
 const int kResScales[] = {1, 2, 3, 4, 5, 6, 8, 0};
@@ -145,6 +151,7 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* CRT */               CHOICE(kCrtCaps, kCrtText, 0, 1, "video.crt_filter"),
     /* SCANLINES */         TOGGLE(0, 0, "video.scanlines"),
     /* SCANLINE_STRENGTH */ SLIDER(0, 100, 5, 50, 0, "video.scanline_strength"),
+    /* SHADER */            CHOICE(kShaderCaps, kShaderText, 0, 0, "video.post_shader"),
     /* RESOLUTION */        CHOICE(kResCaps, kResText, 3, 0, nullptr),
     /* TEXTURE_FILTER */    CHOICE(kTexCaps, kTexText, 0, 1, "video.texture_filtering"),
     /* MOVIE_FILTER */      CHOICE(kFmvCaps, kFmvText, 0, 1, "video.fmv_filter"),
@@ -276,6 +283,7 @@ int read_saved(int id, const UserSettings& s) {
         for (int i = 0; i < 3; ++i) if (kVsyncValues[i] == s.vsync) return i;
         return sp.def;
     case PCS_S_CRT: return index_of(kCrtIds, 4, v, sp.def);
+    case PCS_S_SHADER: return index_of(kShaderIds, 4, v, sp.def);
     case PCS_S_SCANLINE_STRENGTH:
         return v.empty() ? sp.def : std::clamp(int(std::lround(std::atof(v.c_str()) * 100.0)), 0, 100);
     case PCS_S_RESOLUTION: {
@@ -344,6 +352,7 @@ void write_saved(int id, int value, UserSettings& s) {
         return;
     case PCS_S_VSYNC: s.has_vsync = !reset; s.vsync = kVsyncValues[reset ? sp.def : value]; return;
     case PCS_S_CRT: put(sp.key, kCrtIds[value < 0 ? 0 : value]); return;
+    case PCS_S_SHADER: put(sp.key, kShaderIds[value < 0 ? 0 : value]); return;
     case PCS_S_SCANLINE_STRENGTH: put(sp.key, number_text(value / 100.0)); return;
     case PCS_S_RESOLUTION:
         if (reset) { s.extra_player_settings.erase("video.internal_resolution");
@@ -699,6 +708,7 @@ int pcs_setting_enabled(int id) {
     switch (id) {
     case PCS_S_WINDOW_SIZE: return g_value[PCS_S_SCREEN_MODE] == 0;
     case PCS_S_SCANLINE_STRENGTH: return g_value[PCS_S_SCANLINES] != 0;
+    case PCS_S_SHADER: return renderer_is_gl();
     case PCS_S_PERSPECTIVE: return g_value[PCS_S_PGXP] != 0;
     case PCS_S_ANISOTROPY: return g_value[PCS_S_MIPMAPS] != 0;
     case PCS_S_RENDER_THREAD: return renderer_is_gl();
@@ -716,7 +726,7 @@ const char* pcs_setting_disabled_reason(int id, int caps) {
     case PCS_S_SCANLINE_STRENGTH: return caps ? "TURN ON SCANLINES" : "Turn on Scanlines first.";
     case PCS_S_PERSPECTIVE: return caps ? "TURN ON PGXP" : "Turn on Wobble Fix first.";
     case PCS_S_ANISOTROPY: return caps ? "TURN ON MIPMAPS" : "Turn on Mipmaps first.";
-    case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
+    case PCS_S_SHADER: case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
     case PCS_S_PRESENT_THREAD: return caps ? "NEEDS RENDER THREAD" : "Turn on Render Thread first.";
     case PCS_S_SMOOTH: return caps ? "OPENGL OR VULKAN ONLY" : "OpenGL or Vulkan only.";
     case PCS_S_SUPERSAMPLE: return caps ? "NEEDS AUTOMATIC SCALE" : "Needs Automatic scale.";
@@ -768,6 +778,7 @@ int pcs_setting_set(int id, int value) {
     case PCS_S_SCANLINES: case PCS_S_SCANLINE_STRENGTH: g_scanlines_post = true; break;
     case PCS_S_ANTIALIAS: live = h != nullptr; g_aa_post = live; break;
     case PCS_S_DITHERING: live = h != nullptr; g_dither_post = live; break;
+    case PCS_S_SHADER: gl_renderer_set_post_shader(kShaderIds[value]); break;
     case PCS_S_VOLUME: break;
     case PCS_S_SMOOTH: ct2_smooth_enable(value); break;
     case PCS_S_INPUT_DEVICE: case PCS_S_DEADZONE:
@@ -948,6 +959,8 @@ void pcs_settings_service(void) {
             RecompLauncherCGameInfo gi{};
             h->launcher_game_info(&gi);
             g_vulkan = gi.num_renderers >= 3;
+            /* A saved "vulkan" this build does not have: the engine runs OpenGL then. */
+            if (!g_vulkan && g_value[PCS_S_RENDERER] == 2) g_value[PCS_S_RENDERER] = g_boot[PCS_S_RENDERER] = 0;
         }
 #endif
     }

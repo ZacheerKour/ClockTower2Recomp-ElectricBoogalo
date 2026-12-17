@@ -2,9 +2,10 @@
 """Films what the player sees and looks for half-way pictures that are wrong.
 Longer runs than "devtest.py check", for after a change to src/smooth. Needs numpy and Pillow.
 
-  python tools/film.py explore <seconds> <seed> [option] [state.pst]
+  python tools/film.py explore <seconds> <seed> [option] [state.pst] [clips]
       Click about in the rooms, open and close the Pause Menu, and film every step.
       ODD = a picture unlike both its neighbours, which is how a wrong half-way picture looks.
+      With a number of clips the state is loaded again after that many, still ones included: a chase is over in seconds.
   python tools/film.py options [option...]
       For each render option, how far the half-way picture of a still room is from the game's own.
 
@@ -32,7 +33,7 @@ OPTIONS = {
     "fxaa": 'antialiasing_mode = "fxaa"', "fxaa_hq": 'antialiasing_mode = "fxaa_hq"',
     "mipmap": 'texture_lod = "mipmap"', "aniso": 'texture_lod = "mipmap"\nanisotropic_filtering = 8',
     "blend_off": "accurate_blending = false", "bloom": "bloom = 1.0", "ss2": "supersample = 2",
-    "auto": "dynamic_resolution = true",
+    "auto": "dynamic_resolution = true", "wide": 'aspect_ratio = "16:9"',
 }
 OUT = t.WORK / "film"
 
@@ -76,12 +77,12 @@ def sheet(path, thumbs):
     page.save(path)
 
 
-def explore(seconds, seed, option="default", state=None):
+def explore(seconds, seed, option="default", state=None, again=0):
     out, pick = OUT / ("explore-%s-%d" % (option, seed)), random.Random(seed)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     proc, d = start(option)
-    thumbs, clips, bad, slow = [], 0, 0, 0
+    thumbs, clips, bad, slow, tries = [], 0, 0, 0, 0
     try:
         if not state or not t.load(d, Path(state)):
             if state:
@@ -89,6 +90,9 @@ def explore(seconds, seed, option="default", state=None):
             t.gameplay(d)
         log, end = open(out / "log.txt", "w", encoding="utf-8"), time.time() + seconds
         while time.time() < end:
+            if again and tries and tries % again == 0:
+                t.load(d, Path(state))
+            tries += 1
             if pick.random() < .15:                     # the Pause Menu; a click there closes or opens something
                 d.press("start", frames=4)
                 d.wait(pick.randrange(5, 60))
@@ -96,7 +100,7 @@ def explore(seconds, seed, option="default", state=None):
                 mouse_to(d, pick.choice([80, 120, 144, 170, 250, 300, 400, 470, pick.randrange(30, 480)]),
                          pick.choice([100, 120, 130, pick.randrange(40, 200)]))
                 t.click(d, 2)
-            d.wait(pick.choice([0, 0, 60, 180, 300]))
+            d.wait(pick.choice([0, 0, 30, 60] if again else [0, 0, 60, 180, 300]))
             before, made, at = t.smooth(d), t.u32(d, t.PICTURES), d.frame()
             ims, times = film(d)
             s, made, ticks = t.smooth(d), t.u32(d, t.PICTURES) - made, max(1, d.frame() - at)
@@ -104,7 +108,8 @@ def explore(seconds, seed, option="default", state=None):
                 continue                                # nothing moved, or the screen mode changed on the way
             step = [float(np.abs(a - b).mean()) for a, b in zip(ims, ims[1:])]
             skip = [float(np.abs(a - b).mean()) for a, b in zip(ims, ims[2:])]
-            odd = [i + 1 for i, over in enumerate(skip) if min(step[i], step[i + 1]) > max(.8, .8 * over)]
+            # a fast pan over stripes reaches .83 of the step over two; two pictures in the wrong order .94 and more
+            odd = [i + 1 for i, over in enumerate(skip) if min(step[i], step[i + 1]) > max(.8, .9 * over)]
             rate = sum(x > 0 for x in step) / max(1e-9, times[-1] - times[0])
             game = made * 60 / ticks
             bad += bool(odd)
@@ -160,8 +165,8 @@ def options(names):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args[:1] == ["explore"] and len(args) in (3, 4, 5) and (len(args) < 4 or args[3] in OPTIONS):
-        sys.exit(explore(int(args[1]), int(args[2]), *args[3:]))
+    if args[:1] == ["explore"] and len(args) in (3, 4, 5, 6) and (len(args) < 4 or args[3] in OPTIONS):
+        sys.exit(explore(int(args[1]), int(args[2]), *args[3:5], again=int((args[5:] or [0])[0])))
     if args[:1] == ["options"] and set(args[1:]) <= set(OPTIONS):
         sys.exit(options(args[1:]))
     sys.exit(__doc__)

@@ -106,6 +106,24 @@ game's own picture unchanged, and `args=compare` compares the next one pixel by 
 (`smooth-compare.rgb`, 1024x240, the game's on the left). The debug server's `present_seq`
 captures the pictures really shown, in order: use it to prove 60 different pictures.
 
+## Reaching a chase for a test
+
+The story's state is at `0x800708C8` (in-game module). Read in the code and tried in two places:
+
+| Offset | Meaning |
+|---|---|
+| +340 | who hunts Alyssa: 0 to 2 in the story (one per location), 4 or 5 in the SCORE game |
+| +344 | flags: bit 0 a scene is playing, bit 1 the enemy is on the way, bit 2 the enemy is in the room |
+| +352 | game steps until the enemy comes through the door |
+| +356 | game steps until the next random hunt |
+| +360, +364 | location (0 the house, 1, 2) and room |
+| +376 | the door Alyssa came in by |
+
+`0x80092480` starts a hunt when +356 runs out: it sets +340 and +352 and bit 1. Nobody comes while Alyssa
+stands near the door (`0x80093A8C`) or in the rooms listed at `0x800973F0` (the hall, 0, is one). Event
+command 9 of a room script does the same. `devtest.send_chaser` sets the three values, and `devtest.chase`
+goes to the bathroom (room 2) first: the girl comes in. Characters: 4 slots of 132 bytes at `0x800D95F8`.
+
 ## Routes not taken
 
 | Route | Why not |
