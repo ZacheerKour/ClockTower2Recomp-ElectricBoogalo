@@ -36,7 +36,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 | Goal | Status | Next gap |
 |---|---|---|
 | G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. Scripted input, RTX 4070 SUPER | `ct2-aww.7`: fast monitors; `ct2-aww.4`: Vulkan |
-| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 (`ct2-33k.11`), Vulkan |
+| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; left: Vulkan |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
@@ -79,20 +79,14 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   `devtest.py dump`, which has the in-game module too. The debug server's write trace
   (`wtrace_*`) shows which code wrote an address; its function trace is empty in this build.
 - Played by the owner on 2026-12-16 (recording): one pointer in scenes, mouse play in
-  two rooms, Alt+Tab. Needs a person: Ctrl+F10 again, exclusive fullscreen, saves, how
-  it feels.
+  two rooms, Alt+Tab. Confirmed on 2026-12-17: Ctrl+F10 in a real window. Needs a person:
+  exclusive fullscreen, saves, how it feels.
 
 - One working copy: this one. An older clone went to the Recycle Bin on 2026-12-16. Make
   clean-clone tests in a temporary folder and remove them afterwards.
 - Texture upscaling (`ct2-8b6`) waits until the bugs are fixed.
 - The Vulkan SDK is unpacked in `C:/VulkanSDK/1.4.363.0` (copy only); set `VULKAN_SDK` to it to build that
   renderer. Players' own builds do not have it.
-
-## Open question
-
-Ctrl+F10 did nothing the owner could see on 2026-12-16. The key arrives on the bench, but
-it only freed the desktop cursor. It now also stops the mouse driving the game and shows
-a message. If the message does not appear, the key is not reaching the window.
 
 ## Dead ends
 
