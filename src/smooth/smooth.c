@@ -916,7 +916,8 @@ static int provide(void *user, int x, int y, int w, int h, int repeated, int cro
     let_go(2);
     if (s_mode != 1 || ++s_output_age > 6 || (s_output_served && y == s_output_y)) s_output = 0;
     if (!repeated || !s_output || x != s_output_x || y != s_output_for_y) return 0;
-    if (!psx_presentation_gpu_output_ready(s_output)) { s_stats.not_ready++; return 0; }
+    /* Also when the card has not finished it: OpenGL keeps the order, and refusing it lost pictures on a busy card. */
+    if (!psx_presentation_gpu_output_ready(s_output)) s_stats.not_ready++;
     crop[0] = s_output_x;
     crop[1] = s_output_y;
     crop[2] = w;

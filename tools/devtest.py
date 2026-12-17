@@ -22,9 +22,11 @@ line per check run. The game runs in a hidden window with the sound off.
 PSX_DEBUG_PORT=4371 (or any other) runs a second game beside the first.
 """
 import csv
+import ctypes
 import json
 import os
 import shutil
+import statistics
 import struct
 import subprocess
 import sys
@@ -858,13 +860,43 @@ def screen_modes(expect, saved):
             proc.kill()
 
 
+class Load:
+    """How busy this PC is while the checks run, other programs included: timing checks fail on a busy one."""
+    def __init__(self):
+        WORK.mkdir(parents=True, exist_ok=True)
+        self.csv, self.times, self.smi = WORK / ("load-%s.csv" % PORT), self.processor(), None
+        if shutil.which("nvidia-smi"):
+            with open(self.csv, "w") as out:
+                self.smi = subprocess.Popen(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits", "-l", "1"],
+                                            stdout=out, stderr=subprocess.DEVNULL)
+
+    @staticmethod
+    def processor():
+        t = (ctypes.c_ulonglong * 3)()      # idle, kernel (idle included), user
+        if os.name == "nt":
+            ctypes.windll.kernel32.GetSystemTimes(*(ctypes.byref(t, 8 * i) for i in range(3)))
+        return list(t)
+
+    def __str__(self):
+        idle, kernel, user = (b - a for a, b in zip(self.times, self.processor()))
+        text = "processor %d%%" % (100 - 100 * idle / (kernel + user)) if kernel + user else "processor ?"
+        if self.smi:
+            self.smi.kill()
+            self.smi.wait()
+            card = [int(x) for x in self.csv.read_text().split() if x.isdigit()]
+            if card:
+                text += ", graphics %d%% (most %d%%)" % (statistics.median(card), max(card))
+        return text
+
+
 def report(results):
+    busy = str(LOAD)
     bad = [n for n, ok in results if not ok]
     commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     with open(WORK / "results.log", "a", encoding="utf-8") as log:
-        log.write("%s %s %d/%d passed%s\n" % (time.strftime("%Y-%m-%d %H:%M"), commit, len(results) - len(bad),
-                                             len(results), "; FAILED: " + "; ".join(bad) if bad else ""))
-    print("%d/%d passed" % (len(results) - len(bad), len(results)))
+        log.write("%s %s %d/%d passed, %s%s\n" % (time.strftime("%Y-%m-%d %H:%M"), commit, len(results) - len(bad),
+                                                 len(results), busy, "; FAILED: " + "; ".join(bad) if bad else ""))
+    print("%d/%d passed, %s" % (len(results) - len(bad), len(results), busy))
     return 1 if bad else 0
 
 
@@ -882,6 +914,7 @@ def pacing(folder):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    LOAD = Load() if cmd in ("check", "smooth", "movie", "states", "wide", "vulkan", "fast", "launcher") else None
     if cmd == "build":
         sys.exit(build())
     if cmd == "check":

@@ -77,6 +77,8 @@ dynamic_resolution_min = "native"
 # max(game, rendering) instead of their sum. The player can turn it off in
 # PC Settings > Performance (applies at the next start).
 render_thread = true
+# The swap on a thread of its own: with it src/smooth fills a monitor above 60 Hz.
+present_thread = true
 
 # The GTE squeezes the scene and the picture is shown wider (src/smooth, docs/WIDESCREEN_RE.md). The
 # other way, native_wide, leaves no place for the half-way pictures. src/smooth says which scenes are 4:3.

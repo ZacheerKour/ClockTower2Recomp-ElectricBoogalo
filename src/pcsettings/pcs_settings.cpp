@@ -165,7 +165,7 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* BLOOM */             SLIDER(0, 20, 1, 0, 1, "video.bloom"),
     /* RENDERER */          CHOICE(kRendererCaps, kRendererText, 0, 1, nullptr),
     /* RENDER_THREAD */     TOGGLE(1, 1, nullptr),   /* game.toml [video] render_thread = true */
-    /* PRESENT_THREAD */    TOGGLE(0, 1, nullptr),
+    /* PRESENT_THREAD */    TOGGLE(1, 1, nullptr),
     /* SMOOTH */            TOGGLE(1, 0, nullptr),   /* mods/state.toml, option of ct2.smooth */
     /* SUPERSAMPLE */       SLIDER(1, 4, 1, 1, 1, "video.supersample"),
     /* FAST_BOOT */         TOGGLE(0, 1, "video.fast_boot"),
