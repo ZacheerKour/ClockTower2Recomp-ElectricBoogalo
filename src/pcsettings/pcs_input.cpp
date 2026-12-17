@@ -27,6 +27,7 @@
 #include "psx_menu_host.h"
 #include "psx_sdl.h"
 #include "sio.h"
+#include "video_telemetry.h"
 
 #include <atomic>
 #include <cmath>
@@ -182,14 +183,13 @@ void capture_done(int result) {
     g_repeat_dir = PCS_IN_NONE;
 }
 
-/* Window point -> game-screen pixel (the runtime letterboxes the picture to
- * 4:3 inside the window). */
+/* Window point -> game-screen pixel. */
 void update_pointer(SDL_WindowID id, float mx, float my) {
     SDL_Window* win = SDL_GetWindowFromID(id);
     int w = 0, h = 0;
     if (!win || !SDL_GetWindowSize(win, &w, &h) || w <= 0 || h <= 0) return;
     int rx, ry, rw, rh;
-    guncon_letterbox(w, h, 4, 3, &rx, &ry, &rw, &rh);
+    pcs_input_picture(w, h, &rx, &ry, &rw, &rh);
     GpuDisplayInfo info;
     gpu_get_display_info(&info);
     const int dw = info.width ? int(info.width) : 320, dh = info.height ? int(info.height) : 240;
@@ -591,6 +591,16 @@ int pcs_input_pointer(int* x, int* y) {
 void pcs_input_display(int* w, int* h) {
     *w = g_display_w;
     *h = g_display_h;
+}
+void pcs_input_picture(int w, int h, int* rx, int* ry, int* rw, int* rh) {
+    PsxVideoConfigTelemetry v;
+    psx_video_config_telemetry(&v);
+    const bool wide = v.widescreen && !gpu_ws_present_native_43();
+    guncon_letterbox(w, h, wide ? v.aspect_num : 4, wide ? v.aspect_den : 3, rx, ry, rw, rh);
+    if (!wide) return;
+    const int narrow = *rh * 4 / 3;
+    *rx += (*rw - narrow) / 2;
+    *rw = narrow;
 }
 int pcs_input_pointer_moved(void) {
     const bool m = g_pointer_moved;

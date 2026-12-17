@@ -11,7 +11,7 @@ player's window, saves or settings.
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
                                              the first time, then from a save state), with its frame rate
   python tools/devtest.py movie | states | wide   only the check of the opening movie, of input after a save
-                                             state, or of widescreen
+                                             state, or of widescreen (needs Pillow, also in check)
   python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -319,6 +319,37 @@ def row(d, target):
         key(d, "Down" if at < target else "Up", 4)
 
 
+def window_picture(d, name):
+    """What the window shows, bars included: (its width, its height, the box of everything lit in it). Needs Pillow."""
+    from PIL import Image
+    path, before = SHOTS / name, d.c.call("present_shot_seq")["seq"]
+    d.c.call("present_shot", path=str(path))
+    for _ in range(100):
+        if d.c.call("present_shot_seq")["seq"] != before:
+            break
+        time.sleep(0.05)
+    picture = Image.open(path).convert("L").point(lambda v: 255 * (v > 24))
+    return picture.width, picture.height, picture.getbbox()
+
+
+def not_narrow(d, name):
+    """None when the picture keeps to the middle 4:3 part of a wide window and fills most of it, else what was seen."""
+    w, h, box = window_picture(d, name)
+    side = (w - h * 4 / 3) / 2
+    ok = side > 0 and box and box[0] >= side - 2 and box[2] <= w - side + 2 and box[2] - box[0] > 0.8 * (w - 2 * side)
+    return None if ok else (w, h, box)
+
+
+def walking_rate(d):
+    """Alyssa walks through the hall: (different pictures per second, the game's own pictures, vblanks, seconds)."""
+    walk(d, 110, 130)
+    d.wait(60)
+    first, at, begun = u32(d, PICTURES), d.frame(), time.time()
+    seen = shown(d)
+    new = sum(a[3] != b[3] for a, b in zip(seen, seen[1:])) * 1e9 / (seen[-1][2] - seen[0][2])
+    return new, u32(d, PICTURES) - first, d.frame() - at, time.time() - begun
+
+
 def expecter(results):
     def expect(name, ok, seen=""):
         results.append((name, bool(ok)))
@@ -435,13 +466,8 @@ def smooth_pictures(expect):
                                  (1, "with it, 60", 60)):
             gameplay(d)
             smooth(d, "mode %d" % mode)
-            walk(d, 110, 130)
-            d.wait(60)
-            first, at, begun = u32(d, PICTURES), d.frame(), time.time()
-            seen = shown(d)
-            new = sum(a[3] != b[3] for a, b in zip(seen, seen[1:])) * 1e9 / (seen[-1][2] - seen[0][2])
+            new, made, ticks, took = walking_rate(d)
             expect(name, abs(new - want) < 2, (new, smooth(d)))
-            made, ticks, took = u32(d, PICTURES) - first, d.frame() - at, time.time() - begun
             expect("the game itself still makes 30 at the right speed",
                    abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, (made, ticks, took))
         gameplay(d)
@@ -510,6 +536,8 @@ def widescreen(expect):
         d.shot(str(SHOTS / "display.png"))
         info = d.c.call("video_info")
         expect("the Aspect row makes the window wide at once", info["window_w"] * 9 == info["window_h"] * 16, info)
+        wrong = not_narrow(d, "wide-title.png")
+        expect("the title's pages stay 4:3 in it", not wrong, wrong)
     except (OSError, ValueError, KeyError, TimeoutError) as e:
         expect("the Aspect row can be reached", False, (e, proc.poll()))
     finally:
@@ -519,6 +547,14 @@ def widescreen(expect):
     try:
         info = d.c.call("video_info")
         expect("and the next start is wide too", info["window_w"] * 9 == info["window_h"] * 16, info)
+        while d.frame() < 1500:
+            time.sleep(0.1)
+        wrong = not_narrow(d, "wide-movie.png")
+        expect("the opening movie stays 4:3", not wrong, wrong)
+        gameplay(d)
+        new, made, ticks, took = walking_rate(d)
+        expect("60 different pictures per second in a wide room, and the game at its own speed",
+               abs(new - 60) < 2 and abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, (new, made, ticks, took))
         gameplay(d)
         d.wait(30)
         expect("in a wide room the places to click are the same", areas() == narrow)
@@ -532,6 +568,16 @@ def widescreen(expect):
         d.wait(20)
         s = smooth(d)
         expect("and the redrawn wide room is the game's own", 0 <= s["compare"] < 5 and s["compare_seen"] > 20000, s)
+        gameplay(d)
+        d.press("start", frames=4)                            # 32:9 in a 16:9 window: bars above and below
+        d.wait(60)
+        d.c.call("display_aspect", num=32, den=9)
+        d.wait(20)
+        w, h = info["window_w"], info["window_h"]
+        at = json.loads(d.c.call("mod_cmd", name="pcs_mouse", args="0 0 none")["reply"])["at"]
+        high = w * 9 / 32
+        expect("the mouse meets the Pause Menu in a window of another shape",
+               abs(at[0] - (w - high * 4 / 3) / 2) < 2 and abs(at[1] - (h - high) / 2) < 2, (at, w, h))
     except (OSError, ValueError, KeyError, TimeoutError) as e:
         expect("the widescreen checks run to the end", False, (e, proc.poll()))
     finally:
@@ -587,6 +633,13 @@ def state_input(expect):
         expect("after loading it the mouse moves the pointer", moved(mouse), pcs(d))
         key(d, "Down")
         expect("and so does the pad after a key press", moved(lambda: d.press("left", frames=15)), pcs(d))
+        gameplay(d)
+        mouse()
+        click(d, 30)                                          # Alyssa walks, the mouse is in port 1
+        d.c.call("host_key", name="Return")                   # brings the pad back; a hidden window gives it no held key,
+        d.press("start", frames=8)                            # so the button comes from the bench
+        d.wait(60)
+        expect("the first Start after the mouse opens the Pause Menu", u32(d, PAUSE_STATE) == 2, pcs(d))
     except (OSError, ValueError, TimeoutError) as e:
         expect("the save state check runs to the end", False, (e, proc.poll()))
     finally:

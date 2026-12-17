@@ -159,6 +159,8 @@ const char *pcs_input_debug(void);            /* test bench JSON fragment */
 int  pcs_input_pointer(int *x, int *y);
 /* Size of the game's current display in pixels (the pointer's space). */
 void pcs_input_display(int *w, int *h);
+/* Where the game's own 4:3 picture, which flat pieces keep to, is in a w x h window. */
+void pcs_input_picture(int w, int h, int *rx, int *ry, int *rw, int *rh);
 /* Moved since the last call (hover should follow the pointer only then). */
 int  pcs_input_pointer_moved(void);
 /* Port 1 is a pad until the host mouse moves in a scene only the game's own

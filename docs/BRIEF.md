@@ -35,11 +35,11 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. `devtest.py check` 42/42. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases and later chapters |
-| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9`: look at the rest of the wide cases; Vulkan row |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: a chase |
+| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio row done; Vulkan row (`ct2-33k.7`) |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
-| G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | read the first CI run of the pushed branch |
+| G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
 
 ## Decisions by the owner
 
@@ -60,7 +60,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
-- `devtest.py smooth`, `movie`, `states` and `wide` run one part of the check each. `tools/film.py` (numpy,
+- `devtest.py smooth`, `movie`, `states` and `wide` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
   Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
   any picture unlike both its neighbours; `options` compares render options in a still room. Output:
   `build/devtest/film/`. `PSX_DEBUG_PORT=4371` (or another) runs a second game beside the first.
@@ -107,6 +107,9 @@ a message. If the message does not appear, the key is not reaching the window.
   drops those letters, so the script refuses it. Disc folders with them work.
 - 60 fast Alt+Enter presses on the old code did not crash here; the sync was added because
   the same race did crash window resizing (d463c65).
+- `press` on the bench while the PS1 Mouse is in port 1: it goes out as a mouse packet, which has no Start. Send `host_key` first.
+- Held `host_key` in a hidden window: the pad never sees it, only our own menus and the change of device do.
+- Timing checks while another project compiles: 23 vblanks per second, four false failures. Look at the processor first.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
 - Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
@@ -117,17 +120,17 @@ a message. If the message does not appear, the key is not reaching the window.
 
 ## Next step
 
-1. `ct2-33k.9` (claimed), widescreen. Built: picture, pointer and clicks, the Aspect Ratio row, `devtest.py wide`. Left: look
-   at the cases listed under step 6 in `docs/WIDESCREEN_RE.md` and fix what is wrong; add a check that the title and a movie
-   stay 4:3 and that 60 pictures per second hold at 16:9; then close it. 4:3 stays the default.
-   Probes in `build/devtest/wide/`: `look.py NAME 16 9 hall sc ss [-c]` (sheet of states), `pw.py hall ss sc` (areas,
-   pointer range and redraw at all four shapes), `cl.py` (mouse click in the new width), `jal.py ADDR` (callers).
-2. `ct2-aww.3` (claimed): films of seeds 11 to 15 are finished (173 clips; the one odd picture is the game's own
-   blinking "Now Saving Data"). To explain: SC (seed 12) clips 5 and 24 ran at 18 and 24 pictures per 60 vblanks;
-   a fade or load is a guess. No chase reached. Next idea: the SB house after its scripted events, or the
-   object table. Save states: `build/devtest/warp/`, with its `REPORT.md`.
+1. `ct2-aww.3` (claimed): reach a chase and film it. The slow SC clips are explained: the game waits for the disc after the
+   chapter card (91 vblanks) and behind a door (50). No chase yet. `build/devtest/chase/REPORT.md` has the character slots
+   (`0x800D95F8`, 4 of 132 bytes), the event interpreter (`0x80092B48`, commands of 16 bytes, handlers at `0x800B5C8C`) and the next
+   idea: force each event of a room and photograph it. `chase/mon.py` walks about and logs the slots; never run yet.
+   Save states: `build/devtest/warp/`.
+2. `ct2-pn3.1`: the engine has a chain of effect shaders (`[video] post_shader`, `psxrecomp/docs/POST_EFFECTS.md`, OpenGL only) that
+   our menu does not offer; the debug command `post_shader` switches it live. No preset files come with it. Idea: a Display row
+   with a sharpening preset of our own. Not checked yet: how it looks on half-way pictures, HDR, 120 Hz and more.
 3. Pointer inside the Pause Menu: not looked at whether it moves 60 times per second.
-4. `ct2-aww.4` (Vulkan), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
+4. `ct2-aww.4` (Vulkan: `build/debug` now has it; the engine refuses it until game.toml says `[video] offer_vulkan = true`. It drew the
+   right picture at every shape; its window cannot be captured, 60 pictures not measured), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
    bead on shaders and monitor types.
 
 `ct2-33k.7`: the blank Renderer row comes from a saved `vulkan` while the menu offers two choices

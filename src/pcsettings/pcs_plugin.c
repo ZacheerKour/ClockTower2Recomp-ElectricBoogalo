@@ -103,7 +103,7 @@ static int cmd_mouse(const char *args, char *reply, int cap) {
         return 0;
     }
     int rx, ry, rw, rh;
-    guncon_letterbox(w, h, 4, 3, &rx, &ry, &rw, &rh);
+    pcs_input_picture(w, h, &rx, &ry, &rw, &rh);
     GpuDisplayInfo info;
     gpu_get_display_info(&info);
     const int dw = info.width ? (int)info.width : 320, dh = info.height ? (int)info.height : 240;
