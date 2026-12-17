@@ -80,6 +80,12 @@ are. See `docs/BRIEF.md` for how far it is.
    and depth are asked by packet address (`pgxp_get_precise_vertex`, `gte_precision_load_word`)
    right after the game's own draw. Mipmaps together with Wobble Fix are not copied: the
    presentation API has no mipmap filter.
+12. The pointer is flat, so it has its own rule. `0x800A2700` draws all of it (and only it), first in
+   each picture; the main loop then calls `0x8007FF1C`. Position `0x800B7A5C`; the last 32 in a ring
+   at `0x800D7AF8` (next one at `0x800B663C`), from which the fading trail is drawn.
+
+Movies keep their own rate: a new picture every second vblank, exactly (measured at four points of
+the opening movie, `devtest.py movie`). Nothing of ours is shown in them.
 
 Measured over the opening cutscenes (6726 pictures): at the 12 cuts half the vertices move 20
 pixels or more, at all others under 12. Objects that run cover up to 76 units per picture; the

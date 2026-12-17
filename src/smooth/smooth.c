@@ -41,6 +41,13 @@ extern int gte_precision_load_word(uint32_t addr, uint32_t packed, int32_t *x16,
 #define FRAME_BEGIN  0x8007E2ACu
 #define FRAME_END_WORD   0x27BDFFC8u
 #define FRAME_BEGIN_WORD 0x3C02800Bu
+#define POINTER_DRAW 0x800A2700u  /* everything that belongs to the pointer, and nothing else */
+#define POINTER_DONE 0x8007FF1Cu  /* what the main loop calls next */
+#define POINTER_DRAW_WORD 0x27BDFF80u
+#define POINTER_DONE_WORD 0x3C028006u
+#define POINTER      0x800B7A5Cu  /* s16 x, y */
+#define POINTER_PAST 0x800D7AF8u  /* its last 32 positions, s16 x, y: the fading trail is drawn from them */
+#define POINTER_NEXT 0x800B663Cu  /* u16: which of the 32 is written next */
 
 static const uint32_t k_rtps_sites[] = {
 #include "gte_rtps_sites.inc"
@@ -71,6 +78,7 @@ typedef struct Vertex { uint32_t xy; int16_t v[3]; uint8_t skin; int matrix, nex
 /* What one picture's game code did: filled between two FrameBegins. */
 typedef struct Picture {
     int units, matrices, verts, overflow;
+    uint32_t pointer_from, pointer_to, pointer;     /* its packets, and where it is */
     Unit unit[MAX_UNITS];
     Matrix matrix[MAX_MATRICES];
     Vertex vert[MAX_VERTS];
@@ -108,6 +116,7 @@ static int s_compare;
 
 static void picture_reset(Picture *p) {
     p->units = p->matrices = p->verts = p->overflow = 0;
+    p->pointer_from = p->pointer_to = 0;
     memset(p->bucket, 0xFF, sizeof p->bucket);
     s_pending_from = s_skin_from = 0;
 }
@@ -188,6 +197,14 @@ static void on_sort_unit(struct CPUState *cpu, uint32_t address) {
         s_skin_from = p->verts;
     }
     p->units++;
+}
+
+static void on_pointer(struct CPUState *cpu, uint32_t address) {
+    (void)cpu;
+    const int draw = (address | 0x80000000u) == POINTER_DRAW;
+    if (psx_mod_read_word(address) != (draw ? POINTER_DRAW_WORD : POINTER_DONE_WORD)) return;
+    *(draw ? &s_now->pointer_from : &s_now->pointer_to) = psx_mod_read_word(NEXT_PACKET) & 0x1FFFFFu;
+    s_now->pointer = psx_mod_read_word(POINTER);
 }
 
 static void on_frame_end(struct CPUState *cpu, uint32_t address) {
@@ -325,6 +342,22 @@ static void move_back(Draw *d, Corner *c, const uint32_t *xy, int n) {
     }
 }
 
+/* The pointer is drawn flat: move each part half-way to where it was one picture ago. */
+static void pointer_back(const Draw *d, Corner *c, int n) {
+    if (s_mode != 1 || d->packet < s_now->pointer_from || d->packet >= s_now->pointer_to) return;
+    const uint32_t next = psx_mod_read_word(POINTER_NEXT) & 31, xy = (uint32_t)c[0].y << 16 | (c[0].x & 0xFFFF);
+    uint32_t now = s_now->pointer, old = s_before ? s_before->pointer : now;
+    for (uint32_t ago = 2; ago < 32 && xy != now; ago++)        /* a part of the trail */
+        if (psx_mod_read_word(POINTER_PAST + 4 * ((next - ago) & 31)) == xy) {
+            now = xy;
+            old = psx_mod_read_word(POINTER_PAST + 4 * ((next - ago - 1) & 31));
+        }
+    for (int i = 0; i < n; i++) {
+        c[i].dx += ((int16_t)old - (int16_t)now) / 2.0;
+        c[i].dy += ((int16_t)(old >> 16) - (int16_t)(now >> 16)) / 2.0;
+    }
+}
+
 static PsxPresentationMaterial material(const Draw *d, int semi) {
     PsxPresentationMaterial m;
     memset(&m, 0, sizeof m);
@@ -447,6 +480,7 @@ static void polygon(Draw *d, const uint32_t *w) {
     const int no_b = n == 3 || psx_gpu_triangle_oversize(px, py, 2, 1, 3);
     if (no_a && no_b) return;
     move_back(d, c, xy, n);
+    pointer_back(d, c, n);
     PsxPresentationMaterial m = material(d, op & 2);
     if ((d->mode & 0x200) && (textured ? !(op & 1) : shaded)) m.flags |= PSX_PRESENTATION_DITHER;
     if (!textured) {
@@ -491,6 +525,7 @@ static void rectangle(Draw *d, const uint32_t *w) {
             c[i].v = (int)((w[2] >> 8) & 255) + (i & 2 ? height : 0);
         }
     }
+    pointer_back(d, c, 4);
     PsxPresentationMaterial m = material(d, op & 2);
     if (textured) {
         set_texture(&m, d, w[2] >> 16, op & 1);
@@ -840,6 +875,8 @@ PSX_MOD_CONSTRUCTOR(ct2_register_smooth) {
     (void)psx_mod_register_function_entry_plugin(PLUGIN, GS_SORT_UNIT, on_sort_unit);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, DRAW_OTAG, on_draw_list);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, PUT_DRAW_ENV, on_put_draw_env);
+    (void)psx_mod_register_function_entry_plugin(PLUGIN, POINTER_DRAW, on_pointer);
+    (void)psx_mod_register_function_entry_plugin(PLUGIN, POINTER_DONE, on_pointer);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, FRAME_END, on_frame_end);
     (void)psx_mod_register_function_entry_plugin(PLUGIN, FRAME_BEGIN, on_frame_begin);
     for (unsigned i = 0; i < sizeof k_rtps_sites / sizeof *k_rtps_sites; i++)

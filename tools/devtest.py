@@ -237,13 +237,18 @@ def smooth(d, args=""):
 
 
 def walk(d, x, y):
-    """Move the gameplay pointer to x,y on the 512x240 picture with the pad and click there."""
+    """Point at x,y on the 512x240 picture and click there."""
+    point(d, x, y)
+    d.press("cross", frames=4)
+
+
+def point(d, x, y):
+    """Move the gameplay pointer to x,y with the pad."""
     for _ in range(200):            # a short press moves it 0 to 3 steps: the game reads the pad every second vblank
         px, py = struct.unpack("<hh", d.read("0x%08x" % GAME_POINTER, 4))
         dx, dy = x - 256 - px, y - 120 - py
         keys = ["left" if dx < 0 else "right"] * (abs(dx) > 8) + ["up" if dy < 0 else "down"] * (abs(dy) > 8)
         if not keys:
-            d.press("cross", frames=4)
             return
         d.press(*keys, frames=2)
     raise TimeoutError("the pointer did not reach %d,%d; it is at %d,%d, in game: %s" % (x, y, px + 256, py + 120, in_game(d)))
@@ -266,6 +271,17 @@ def apart(a, b, ignore=0):
     ignore: leave out colours that differ by no more than this."""
     a, b = bytes.fromhex(a[3]), bytes.fromhex(b[3])
     return sum(x for x in (abs(x - y) for x, y in zip(a[::7], b[::7])) if x > ignore) / len(a[::7])  # 7: all columns, all colours
+
+
+def top_of_white(picture, columns=37):
+    """The highest row with a near white pixel in the leftmost columns, in the game's own rows; -1 for none."""
+    w, h, _, rgba = picture
+    rgba, scale = bytes.fromhex(rgba), h // 240
+    for y in range(h):
+        line = rgba[y * w * 4:y * w * 4 + columns * scale * 4]
+        if any(min(line[x:x + 3]) > 180 for x in range(0, len(line), 4)):
+            return y / scale
+    return -1
 
 
 def game_rate(d, vblanks=240):
@@ -426,6 +442,13 @@ def smooth_pictures(expect):
             made, ticks, took = u32(d, PICTURES) - first, d.frame() - at, time.time() - begun
             expect("the game itself still makes 30 at the right speed",
                    abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, (made, ticks, took))
+        gameplay(d)
+        point(d, 20, 50)                                # over the dark edge, where nothing else is bright
+        d.hold("down")
+        d.wait(16)
+        tops = [top_of_white(p) for p in shown(d, 16)]
+        d.release()
+        expect("the pointer moves in every picture", all(a < b for a, b in zip(tops, tops[1:])), tops)
         before_cut(d)                                   # twice: find the cut, then film it
         begin, cuts = u32(d, PICTURES), smooth(d)["cuts"]
         for _ in range(400):
