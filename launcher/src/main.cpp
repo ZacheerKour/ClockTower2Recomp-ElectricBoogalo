@@ -157,6 +157,7 @@ private:
     SDL_Texture* art_ = nullptr;                  // from the chosen disc
     fs::path art_from_;
     float art_light_ = 0;
+    bool scanned_ = false;                        // the search was over before this frame's list was read
     SDL_Process* game_ = nullptr;                 // running; our window is hidden meanwhile
     Font serif_, book_;
     fs::path exe_dir_, ini_;
@@ -1043,7 +1044,7 @@ void App::draw() {
     case Screen::Unpack: draw_unpack(); break;
     }
     draw_prompts();
-    if (!opt_.shot.empty() && !scan_.running()) {
+    if (!opt_.shot.empty() && scanned_) {
         SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr);
         if (s) SDL_SaveBMP(s, opt_.shot.u8string().c_str());
         SDL_DestroySurface(s);
@@ -1118,8 +1119,9 @@ int App::run() {
         const double dt = std::min(0.1, now - last);
         last = now;
         pad_repeat(now);
-        if (++frame % 10 == 0 || !scan_.running()) refresh_discs();
-        if (opt_.play && !scan_.running()) { opt_.play = false; play(); }
+        scanned_ = !scan_.running();        // asked once: the search can end after the list was read
+        if (++frame % 10 == 0 || scanned_) refresh_discs();
+        if (opt_.play && scanned_) { opt_.play = false; play(); }
         {
             std::vector<fs::path> files;
             bool failed = false;

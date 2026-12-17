@@ -293,7 +293,8 @@ def own_launcher(exe, toolchain, env, expect):
         expect("a disc without the movie gets a plain menu", light(good) < 0.03, light(good))
         mine = next((ROOT / "disc").rglob("*.cue"), None)
         if mine:
-            expect("the player's disc gives the menu its picture", light(mine) > 0.06, light(mine))
+            seen = [light(mine) for _ in range(5)]      # 7 of 200 starts missed it until 2026-12-17
+            expect("the player's disc gives the menu its picture every time", min(seen) > 0.06, seen)
         else:
             print("SKIP the menu's picture: no disc in disc/")
     finally:
