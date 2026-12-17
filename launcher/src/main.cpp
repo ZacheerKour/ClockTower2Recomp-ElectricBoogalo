@@ -397,7 +397,11 @@ void App::launch(const fs::path& disc) {
 
 // The game's two memory cards, as they were before this start: saves/backup/<date>/, the last ten that differ.
 void App::back_up_cards() {
-    const fs::path saves = exe_dir_ / "saves", all = saves / "backup";      // memcard_dir in game.toml
+    // memcard_dir in game.toml counts from that file: the repository's in a build made there, else the one beside us.
+    std::error_code none;
+    const fs::path repo = (exe_dir_ / "../..").lexically_normal();
+    const fs::path saves = (fs::exists(repo / "game.toml", none) && fs::exists(repo / "psxrecomp", none) ? repo : exe_dir_) / "saves";
+    const fs::path all = saves / "backup";
     const auto bytes = [](const fs::path& p) {
         std::ifstream f(p, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(f), {});

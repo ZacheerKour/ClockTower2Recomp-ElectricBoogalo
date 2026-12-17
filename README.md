@@ -82,7 +82,8 @@ for your copy of the game and starts it. If the game stops with an error, it com
   last used. Alt+Enter or F11 switches fullscreen.
 * It remembers your disc and fullscreen choice in `launcher.ini` next to it.
 * **Memory cards:** before each start it copies both cards, if they changed, to
-  `saves/backup/<date>` and keeps the last ten. To go back, copy the files of one
+  `saves/backup/<date>` and keeps the last ten (`saves` is in this repository's folder, or beside the game
+  in a packaged release). To go back, copy the files of one
   of them over those in `saves` while the game is closed.
 
 In the game, the keyboard, any controller and the mouse all work from the
@@ -125,6 +126,10 @@ Measurements and details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 * `CT2_LAUNCHER_TEST_PAD=ps` (or `xbox`) makes the launcher plug in a virtual
   controller, to check its controller prompts on a machine without one.
 
+* `tools/devtest.py clone` sets up a clean clone the way this page says, on a hidden desktop, and plays it: new
+  game, save, a changed key and button, load. It downloads the toolchain again and takes about 20 minutes.
+
+Testing the game as a player: [docs/PLAYTEST.md](docs/PLAYTEST.md).
 Reverse-engineering notes: [docs/OPTIONS_MENU_RE.md](docs/OPTIONS_MENU_RE.md),
 [docs/PAUSE_MENU_RE.md](docs/PAUSE_MENU_RE.md).
 Screenshots of the PC Settings menu: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).

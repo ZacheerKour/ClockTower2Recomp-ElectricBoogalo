@@ -271,6 +271,16 @@ def own_launcher(exe, toolchain, env, expect):
         card.write_bytes(b"two")
         launcher(*play, "0").wait(20)
         kept = sorted((home / "saves/backup").iterdir())
+        repo = BASE / "source"                          # a build from source keeps the cards beside the repository's game.toml
+        (repo / "psxrecomp").mkdir(parents=True)
+        (repo / "saves").mkdir()
+        (repo / "game.toml").write_text("")
+        (repo / "saves/card1.mcd").write_bytes(b"mine")
+        shutil.copytree(home, repo / "build/quick")
+        started.append(hidden_desktop.Process([repo / "build/quick/ClockTower2.exe", "--no-default-search", *play, "0"], repo / "build/quick", env))
+        started[-1].wait(20)
+        expect("in a build from source it copies the repository's cards",
+               [c.read_bytes() for c in (repo / "saves/backup").glob("*/card1.mcd")] == [b"mine"])
         expect("a changed card is, and ten copies are kept", copies() and copies()[-1].read_bytes() == b"two" and len(kept) == 10, kept)
 
         def light(disc):
