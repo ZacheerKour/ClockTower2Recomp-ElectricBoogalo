@@ -78,6 +78,12 @@ dynamic_resolution_min = "native"
 # PC Settings > Performance (applies at the next start).
 render_thread = true
 
+# The GTE squeezes the scene and the picture is shown wider (src/smooth, docs/WIDESCREEN_RE.md). The
+# other way, native_wide, leaves no place for the half-way pictures. src/smooth says which scenes are 4:3.
+[widescreen]
+native_wide = false
+full_2d = true
+
 [controller]
 default_mode = "digital"
 # No p1_device: player 1 is the keyboard plus any gamepad. Do not set it to

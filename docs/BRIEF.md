@@ -116,15 +116,17 @@ a message. If the message does not appear, the key is not reaching the window.
 
 ## Next step
 
-1. `ct2-aww.3` (claimed): the helper's report checks out (`build/devtest/warp/REPORT.md`): its save states
-   for SH, SC, ST rooms 0 and 19 and SS load, and each was filmed for 4 minutes (seeds 11 to 15, 173 clips). The only
-   odd picture is the game's own blinking "Now Saving Data" screen (ST 19). To explain: in SC (seed 12, clips 5 and
-   24) the game made 18 and 24 pictures per 60 vblanks, not 30; a fade or load is a guess, not checked. No chase
-   has been reached. Next idea: the SB house after its scripted events, or the object table.
-2. `ct2-33k.9` (claimed), widescreen: researched and tried live, nothing built. Design, addresses and open
-   points: `docs/WIDESCREEN_RE.md`. It replaces the earlier advice to prefer native-wide. Build in the
-   order of its design list. Probes: `build/devtest/wide/` (`go.py` leaves a wide game running on port
-   4371, `rooms.py` compares save states at 4:3 and 21:9, `lst.py -20` prints the draw list).
+1. `ct2-33k.9` (claimed), widescreen. Built: squash mode, 4:3 outside gameplay, flat pieces keep their shape in
+   both pictures. Left, in this order: the pointer (step 4 in `docs/WIDESCREEN_RE.md`, starts with finding
+   who writes the room areas), the Aspect row with its saved option (5), checks in `devtest.py` (6), then
+   looking at the title, a movie, loading and several rooms in a wide game. No player can turn it on yet.
+   The option must not be called `aspect`: the engine acts on that id itself (`mod_runtime.cpp`).
+   Probe: `PSX_DEBUG_PORT=4371 python build/devtest/wide/look.py NAME 16 9 hall sc ss [-c]` loads save states at that
+   shape and makes one sheet; without `-c` it also compares the redraw with the game's own picture.
+2. `ct2-aww.3` (claimed): films of seeds 11 to 15 are finished (173 clips; the one odd picture is the game's own
+   blinking "Now Saving Data"). To explain: SC (seed 12) clips 5 and 24 ran at 18 and 24 pictures per 60 vblanks;
+   a fade or load is a guess. No chase reached. Next idea: the SB house after its scripted events, or the
+   object table. Save states: `build/devtest/warp/`, with its `REPORT.md`.
 3. Pointer inside the Pause Menu: not looked at whether it moves 60 times per second.
 4. `ct2-aww.4` (Vulkan), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
    bead on shaders and monitor types.

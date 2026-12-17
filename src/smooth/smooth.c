@@ -33,6 +33,7 @@ extern int gte_precision_load_word(uint32_t addr, uint32_t packed, int32_t *x16,
 #define GS_SORT_UNIT 0x80023CCCu  /* GsSortUnit(unit, ot, scratch) */
 #define DRAW_OTAG    0x8001DC0Cu
 #define PUT_DRAW_ENV 0x8001DC7Cu  /* sent to the GPU between the lists: the letterbox is a clip area set here */
+#define MAIN_LIST_SENT 0x80023890u  /* where DrawOTag returns to for the scene; all other lists are flat: text, windows, pointer, fade */
 #define NEXT_PACKET  0x8006F110u
 #define SKIN_VERTEX  0x80035F58u  /* projects the skin between body parts into a shared array */
 #define VIEW_MATRIX  0x8006F7E8u  /* the camera: 3x3 s16, then three s32 from +20 */
@@ -105,12 +106,15 @@ static Picture s_pictures[2], *s_now = &s_pictures[0], *s_before;
 static Scene s_scenes[SLOTS];
 static Stats s_stats;
 /* What FrameEnd sends, in order: a draw list, or (list 0) the GPU commands of a drawing environment. */
-static struct { uint32_t list, env[6]; } s_sent[MAX_SENT];
+static struct { uint32_t list, env[6]; int flat; } s_sent[MAX_SENT];
 static int s_sent_count, s_in_frame_end, s_pending_from, s_skin_from, s_previous_area_y = -1;
 static const char *s_why = "";
 /* 0 off, 1 half-way pictures, 2 redraw the game's own picture (check) */
 static _Atomic int s_mode = 1;
 static int s_compare;
+/* Widescreen: the GTE squeezes X by num/den and the picture is shown that much wider. 1/1 at 4:3. */
+static int s_squeeze_num = 1, s_squeeze_den = 1;
+static int wide(void) { return s_squeeze_num != s_squeeze_den; }
 
 /* ---- watching the game ---------------------------------------------------- */
 
@@ -214,9 +218,14 @@ static void on_frame_end(struct CPUState *cpu, uint32_t address) {
     s_in_frame_end = 1;
 }
 
+static void tag_list(uint32_t list);
 static void on_draw_list(struct CPUState *cpu, uint32_t address) {
     (void)address;
-    if (s_in_frame_end && s_sent_count < MAX_SENT) s_sent[s_sent_count++].list = cpu->gpr[4];
+    if (!s_in_frame_end || s_sent_count == MAX_SENT) return;
+    const int flat = wide() && (cpu->gpr[31] | 0x80000000u) != MAIN_LIST_SENT;
+    s_sent[s_sent_count].flat = flat;
+    s_sent[s_sent_count++].list = cpu->gpr[4];
+    if (flat) tag_list(cpu->gpr[4]);
 }
 
 static void on_put_draw_env(struct CPUState *cpu, uint32_t address) {
@@ -247,6 +256,8 @@ typedef struct Draw {
     uint32_t packet;            /* address of the command being drawn */
     double total_move;
     int failed, fill;
+    int flat;                   /* this list is not part of the scene: keep its shape in a wide picture */
+    int tag;                    /* not drawing: telling the engine which pieces are flat */
 } Draw;
 
 /* z: depth for perspective texturing, 0 = none. dz: how much nearer or farther half-way is. */
@@ -268,7 +279,7 @@ static void view(const Matrix *m, const int16_t v[3], double out[3]) {
 
 static void screen(const Matrix *m, const double p[3], double *x, double *y) {
     const double z = p[2] > m->h / 2 ? p[2] : m->h / 2 + 1;     /* the GTE's near limit */
-    *x = m->ox + p[0] * m->h / z;
+    *x = m->ox + p[0] * m->h / z * s_squeeze_num / s_squeeze_den;
     *y = m->oy + p[1] * m->h / z;
 }
 
@@ -423,6 +434,25 @@ static void textured_rect(Draw *d, PsxPresentationMaterial m, const Corner c[4])
 
 static int sign11(uint32_t v) { return (int)((v & 0x7FF) ^ 0x400) - 0x400; }
 
+/* As the engine rounds it (gpu.c: ws_scale_about, ws_scale_len), or the two pictures would differ. */
+static int flat_x(int x) {
+    return (x * s_squeeze_num + (x >= 0 ? s_squeeze_den / 2 : -s_squeeze_den / 2)) / s_squeeze_den;
+}
+
+/* Fades and other covers: they have to reach both edges, so they keep their width. */
+static int full_width(const uint32_t *w) {
+    const uint32_t op = w[0] >> 24;
+    if (op >= 0x60) return !(op & 0x18) && (w[op & 4 ? 3 : 2] & 0xFFFF) >= 512;
+    const int step = 1 + !!(op & 4) + !!(op & 16);
+    int least = sign11(w[1]), most = least;
+    for (int i = 1; i < (op & 8 ? 4 : 3); i++) {
+        const int x = sign11(w[1 + i * step]);
+        least = x < least ? x : least;
+        most = x > most ? x : most;
+    }
+    return most - least >= 512;
+}
+
 static void set_texture(PsxPresentationMaterial *m, const Draw *d, uint32_t clut, int raw) {
     const int filter = gr_texture_filter();
     m->flags |= PSX_PRESENTATION_TEXTURED | (raw ? PSX_PRESENTATION_RAW_TEXTURE : 0);
@@ -479,8 +509,12 @@ static void polygon(Draw *d, const uint32_t *w) {
     const int no_a = psx_gpu_triangle_oversize(px, py, 0, 1, 2);
     const int no_b = n == 3 || psx_gpu_triangle_oversize(px, py, 2, 1, 3);
     if (no_a && no_b) return;
-    move_back(d, c, xy, n);
+    if (!d->flat) move_back(d, c, xy, n);
     pointer_back(d, c, n);
+    for (int i = 0; d->flat && n == 4 && !full_width(w) && i < n; i++) {    /* the engine leaves triangles alone */
+        c[i].x = flat_x(c[i].x);
+        c[i].dx = c[i].dx * s_squeeze_num / s_squeeze_den;
+    }
     PsxPresentationMaterial m = material(d, op & 2);
     if ((d->mode & 0x200) && (textured ? !(op & 1) : shaded)) m.flags |= PSX_PRESENTATION_DITHER;
     if (!textured) {
@@ -526,6 +560,13 @@ static void rectangle(Draw *d, const uint32_t *w) {
         }
     }
     pointer_back(d, c, 4);
+    if (d->flat && !full_width(w)) {
+        const int left = flat_x(c[0].x), squeezed = (width * s_squeeze_num + s_squeeze_den / 2) / s_squeeze_den;
+        for (int i = 0; i < 4; i++) {
+            c[i].x = left + (!(i & 1) ? 0 : squeezed > 1 ? squeezed : 1);
+            c[i].dx = c[i].dx * s_squeeze_num / s_squeeze_den;
+        }
+    }
     PsxPresentationMaterial m = material(d, op & 2);
     if (textured) {
         set_texture(&m, d, w[2] >> 16, op & 1);
@@ -591,8 +632,22 @@ static void fill(Draw *d, const uint32_t *w) {
     d->failed |= all.failed;
 }
 
+/* The engine squeezes the pieces it is told about while it draws them, about x 0, the middle of the
+ * picture. It leaves lines alone, so those are changed here: the game makes every packet anew. */
+static void tag_flat(const Draw *d, const uint32_t *w) {
+    const uint32_t op = w[0] >> 24, packet = d->packet | 0x80000000u;
+    if (op < 0x40 || op >= 0x60) {
+        if (!full_width(w)) gpu_ws_tag_screen_prim(packet - 4, 0);
+        return;
+    }
+    const uint32_t ends[2] = {1, op & 16 ? 3 : 2};
+    for (int i = 0; i < 2; i++)
+        psx_mod_write_word(packet + 4 * ends[i], (w[ends[i]] & 0xFFFF0000u) | (flat_x(sign11(w[ends[i]])) & 0xFFFF));
+}
+
 static void command(Draw *d, const uint32_t *w) {
     const uint32_t op = w[0] >> 24;
+    if (d->tag) { if (op >= 0x20 && op < 0x80) tag_flat(d, w); return; }
     if (op == 0x02) fill(d, w);
     else if (op >= 0x20 && op < 0x40) polygon(d, w);
     else if (op >= 0x40 && op < 0x60) {
@@ -632,6 +687,13 @@ static void draw_list(Draw *d, uint32_t address) {
         address = head;
     }
     if (!d->failed) { d->failed = 1; s_why = "endless list"; }
+}
+
+static void tag_list(uint32_t list) {
+    static Draw d;
+    memset(&d, 0, sizeof d);
+    d.tag = 1;
+    draw_list(&d, list);
 }
 
 static void camera_read(Matrix *m) {
@@ -801,6 +863,7 @@ static void finish_picture(void) {
     s->shown_y = previous_y;
     s->compare = s_compare;
     for (int i = 0; i < s_sent_count; i++) {
+        d.flat = s_sent[i].flat;
         if (s_sent[i].list) draw_list(&d, s_sent[i].list);
         else for (int j = 0; j < 6; j++) command(&d, &s_sent[i].env[j]);
     }
@@ -829,6 +892,10 @@ static void on_frame_begin(struct CPUState *cpu, uint32_t address) {
     }
     s_in_frame_end = 0;
     picture_reset(s_now);
+    GpuWsDebug ws;
+    gpu_ws_get_debug(&ws);
+    s_squeeze_num = ws.active ? ws.xnum : 1;
+    s_squeeze_den = ws.active ? ws.xden : 1;
 }
 
 /* ---- plugin ------------------------------------------------------------------ */
@@ -845,7 +912,10 @@ void ct2_smooth_enable(int on) {
     forget();
 }
 
+static int outside_gameplay(void) { return psx_mod_read_word(FRAME_END) != FRAME_END_WORD; }
+
 static void activate(void) {
+    gpu_ws_set_native_scene_predicate(outside_gameplay);
     forget();
     psx_presentation_gpu_set_provider(provide, NULL);
 }
