@@ -117,10 +117,10 @@ a message. If the message does not appear, the key is not reaching the window.
 ## Next step
 
 1. `ct2-aww.3` (claimed): the helper's report checks out (`build/devtest/warp/REPORT.md`): its save states
-   for SH, SC, ST rooms 0 and 19 and SS load. Films of them were still running at this handoff; read
-   `build/devtest/film_a.log` and `film_b.log` (seeds 11 to 15). First 49 clips (SH, ST): the only odd one
-   is the game's own blinking "Now Saving Data" screen. No chase has been reached. Next idea: the SB house
-   after its scripted events, or the object table.
+   for SH, SC, ST rooms 0 and 19 and SS load, and each was filmed for 4 minutes (seeds 11 to 15, 173 clips). The only
+   odd picture is the game's own blinking "Now Saving Data" screen (ST 19). To explain: in SC (seed 12, clips 5 and
+   24) the game made 18 and 24 pictures per 60 vblanks, not 30; a fade or load is a guess, not checked. No chase
+   has been reached. Next idea: the SB house after its scripted events, or the object table.
 2. `ct2-33k.9` (claimed), widescreen: researched and tried live, nothing built. Design, addresses and open
    points: `docs/WIDESCREEN_RE.md`. It replaces the earlier advice to prefer native-wide. Build in the
    order of its design list. Probes: `build/devtest/wide/` (`go.py` leaves a wide game running on port
