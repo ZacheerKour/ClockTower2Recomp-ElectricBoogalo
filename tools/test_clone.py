@@ -36,14 +36,53 @@ QUICK = CLONE / "build/quick"
 CLOCK = 0x8006F344          # goes up about 64 times a second: good for waiting, not for measuring
 BUTTONS = {"up": 1, "down": 2, "left": 4, "right": 8, "start": 0x10, "l1": 0x100, "cross": 0x1000, "circle": 0x2000}
 
+SHARED = 16 + 12 + 2560 * 1440 * 4     # the controller, then a picture: asked for (1, then 2 when it is there), width, height, pixels
+
+# Our XInput1_4.dll. It also copies the picture the game is about to show: nothing outside can read an OpenGL window there.
 PAD = r'''
 #include <windows.h>
+#include <GL/gl.h>
 typedef struct { DWORD packet; WORD buttons; BYTE lt, rt; SHORT axes[4]; } State;
 static const State *pad(void) {
     static const State *s;
     HANDLE m = s ? 0 : OpenFileMappingA(FILE_MAP_READ, 0, "Local\\ct2-test-pad");
     if (m) s = MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof *s);
     return s;
+}
+static BOOL WINAPI swap(HDC dc) {
+    static volatile LONG *shot;
+    HANDLE m = shot ? 0 : OpenFileMappingA(FILE_MAP_WRITE, 0, "Local\\ct2-test-pad");
+    if (m) shot = (LONG *)((char *)MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) + 16);
+    if (shot && *shot == 1) {
+        void (WINAPI *bind)(GLenum, GLuint) = (void *)wglGetProcAddress("glBindFramebuffer");
+        GLint old;
+        RECT r;
+        GetClientRect(WindowFromDC(dc), &r);
+        if (r.right * r.bottom <= 2560 * 1440) {
+            glGetIntegerv(0x8CAA, &old);                /* GL_READ_FRAMEBUFFER_BINDING */
+            bind(0x8CA8, 0);
+            glReadPixels(0, 0, r.right, r.bottom, GL_RGBA, GL_UNSIGNED_BYTE, (void *)(shot + 3));
+            bind(0x8CA8, old);
+            shot[1] = r.right, shot[2] = r.bottom;
+            InterlockedExchange(shot, 2);
+        }
+    }
+    return SwapBuffers(dc);
+}
+BOOL WINAPI DllMain(HINSTANCE self, DWORD why, void *x) {
+    char *exe = (char *)GetModuleHandleA(0);            /* its import table: SwapBuffers becomes ours */
+    IMAGE_NT_HEADERS *nt = (void *)(exe + ((IMAGE_DOS_HEADER *)exe)->e_lfanew);
+    IMAGE_IMPORT_DESCRIPTOR *d = (void *)(exe + nt->OptionalHeader.DataDirectory[1].VirtualAddress);
+    void *real = (void *)GetProcAddress(GetModuleHandleA("gdi32"), "SwapBuffers");
+    DWORD old;
+    if (why == DLL_PROCESS_ATTACH)
+        for (; d->Name; d++)
+            for (void **f = (void **)(exe + d->FirstThunk); *f; f++)
+                if (*f == real && VirtualProtect(f, sizeof *f, PAGE_READWRITE, &old)) {
+                    *f = (void *)swap;
+                    VirtualProtect(f, sizeof *f, old, &old);
+                }
+    return TRUE;
 }
 #define PLUGGED(i) if ((i) || !pad()) return ERROR_DEVICE_NOT_CONNECTED
 __declspec(dllexport) DWORD WINAPI XInputGetState(DWORD i, State *out) { PLUGGED(i); *out = *pad(); return 0; }
@@ -145,7 +184,13 @@ class Player:
         self.wait(4)
 
     def shot(self, name):
-        picture = hidden_desktop.picture(self.window)
+        """The picture in the game's window, bars included."""
+        from PIL import Image
+        self.plugged[16:20] = struct.pack("<I", 1)
+        if not wait_for(lambda: self.plugged[16] == 2, 5):
+            raise TimeoutError("no picture from the game")
+        w, h = struct.unpack("<2I", self.plugged[20:28])
+        picture = Image.frombuffer("RGBA", (w, h), self.plugged[28:28 + w * h * 4], "raw", "RGBA", 0, -1).convert("RGB")
         picture.save(str(PICTURE) % name)
         return picture
 
@@ -174,7 +219,7 @@ class Player:
 
 def press(name=None):
     Player.packet += 1
-    Player.plugged[:] = struct.pack("<IHBB4h", Player.packet, BUTTONS.get(name, 0), 0, 0, 0, 0, 0, 0)
+    Player.plugged[:16] = struct.pack("<IHBB4h", Player.packet, BUTTONS.get(name, 0), 0, 0, 0, 0, 0, 0)
 
 
 def clean_env():
@@ -258,8 +303,8 @@ def check(keep=False):
             wait_for(lambda: not windows(), 10)
         (QUICK / "pad.c").write_text(PAD)
         subprocess.run([str(devtest.toolchain() / "bin/clang.exe") if devtest.toolchain() else "clang",
-                        "-shared", "-O2", "pad.c", "-o", "XInput1_4.dll"], cwd=QUICK, check=True)
-        Player.plugged = mmap.mmap(-1, 16, "Local\\ct2-test-pad")
+                        "-shared", "-O2", "pad.c", "-o", "XInput1_4.dll", "-lgdi32", "-lopengl32"], cwd=QUICK, check=True)
+        Player.plugged = mmap.mmap(-1, SHARED, "Local\\ct2-test-pad")
         shutil.rmtree(CLONE / "saves", ignore_errors=True)
         for name in ("settings.toml", "input.ini", "keybinds.ini"):
             (QUICK / name).unlink(missing_ok=True)
@@ -297,10 +342,12 @@ def check(keep=False):
         d.steer(67)                                 # PC Settings
         d.press("cross")
         d.wait(30)
+        d.shot("settings")
         for way, times in ("down", 5), ("cross", 1), ("cross", 1):      # Buttons and Keys, the first key
             for _ in range(times):
                 d.press(way)
                 d.wait(10)
+            d.shot("page-" + way)
         for message, bits in (0x100, 0), (0x101, 0xC0000000):
             u32.PostMessageW(d.window, message, ord("I"), 1 | 0x17 << 16 | bits)
             d.wait(8)
