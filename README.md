@@ -113,6 +113,27 @@ Render Scale** to **Automatic**. It draws at your screen's resolution and
 lowers the scale, down to the original 1x, whenever a frame would be late.
 Measurements and details: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
+## Sharper textures
+
+**PC Settings > Graphics > Texture Filter > xBR** smooths stair-steps on slanted edges as the game draws, with
+nothing to download and Smooth Motion still on.
+
+**AI Textures** (same page, Windows, OpenGL renderer) gives the game's own textures 4 times the detail. It is
+off at first, and nothing comes with this port: your PC makes them from your disc.
+
+1. Turn it on and restart. The game then collects each texture it draws, into
+   `mods/texture-packs/SLUS-00695/dumps` beside the game.
+2. At the next **PLAY** the launcher asks once to download
+   [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (45 MB, version 0.2.5.0, checked by its SHA-256) into
+   `upscaler` beside the game. Then, at each start, it enlarges the textures that have no enlarged version yet,
+   into `replacements` (about 3 seconds for one room's 118 on an RTX 4070 SUPER). Esc starts the game without waiting.
+   **PLAY WITHOUT IT**, a failed download or anything else that goes wrong also start the game, as it was.
+3. Smooth Motion is off while enlarged textures are on the screen (30 pictures a second): its half-way pictures
+   would show the old textures every other time, which flickers. Its row says so, and your own choice comes back
+   when you turn AI Textures off.
+
+Text in menus is not among them and stays as it is. To start again, delete the `texture-packs` folder.
+
 ## Development tools
 
 * `tools/devtest.py build`, then `check`, builds a development copy and runs the

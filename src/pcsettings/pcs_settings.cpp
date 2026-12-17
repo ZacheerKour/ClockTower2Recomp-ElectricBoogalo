@@ -10,6 +10,7 @@
 #include "pcs.h"
 
 #include "config_loader.h"
+#include "gpu_hd_textures.h"
 #include "host_osd.h"
 #include "host_overlay.h"
 #include "internal_resolution.h"
@@ -154,6 +155,7 @@ const Spec kSpecs[PCS_S_COUNT] = {
     /* SHADER */            CHOICE(kShaderCaps, kShaderText, 0, 0, "video.post_shader"),
     /* RESOLUTION */        CHOICE(kResCaps, kResText, 3, 0, nullptr),
     /* TEXTURE_FILTER */    CHOICE(kTexCaps, kTexText, 0, 1, "video.texture_filtering"),
+    /* AI_TEXTURES */       TOGGLE(0, 1, nullptr),   /* mods/state.toml, the engine's own HD texture package */
     /* MOVIE_FILTER */      CHOICE(kFmvCaps, kFmvText, 0, 1, "video.fmv_filter"),
     /* DITHERING */         CHOICE(kDitherCaps, kDitherText, 1, 0, "video.dithering"),
     /* ANTIALIAS */         CHOICE(kAaCaps, kAaText, 0, 0, "video.antialiasing_mode"),
@@ -188,6 +190,9 @@ bool g_inited = false;
  * change into Automatic sets the scale now but steps only after a restart. */
 bool g_boot_auto_res = false;
 bool g_vulkan = false;
+/* Enlarged textures are on the screen. The half-way pictures cannot show them, so Smooth Motion would flicker. */
+bool g_ai_textures = false;
+const char kHdPackage[] = "psx.enhancement.hd-textures", kHdFeature[] = "hd-textures";
 PsxHostVideoSettings g_video{};
 bool g_video_dirty = false;
 int g_window_scale_post = 0;
@@ -295,6 +300,7 @@ int read_saved(int id, const UserSettings& s) {
         return idx >= 0 ? idx : sp.def;
     }
     case PCS_S_TEXTURE_FILTER: return index_of(kTexIds, 4, v, sp.def);
+    case PCS_S_AI_TEXTURES: return psx_mod_feature_selected(kHdPackage, kHdFeature);
     case PCS_S_MOVIE_FILTER: return index_of(kFmvIds, 4, v, sp.def);
     case PCS_S_DITHERING: return index_of(kDitherIds, 3, v, sp.def);
     case PCS_S_ANTIALIAS: return index_of(kAaIds, 3, v, sp.def);
@@ -369,6 +375,12 @@ void write_saved(int id, int value, UserSettings& s) {
         s.extra_player_settings["video.internal_resolution"] = psx_ir_id_for(PSX_IR_SCALE(kResScales[value]));
         return;
     case PCS_S_TEXTURE_FILTER: put(sp.key, kTexIds[value < 0 ? 0 : value]); return;
+    case PCS_S_AI_TEXTURES:     /* show the enlarged ones and collect the others for the launcher */
+        (void)psx_mod_feature_set_option(kHdPackage, kHdFeature, "replacements", "true");
+        (void)psx_mod_feature_set_option(kHdPackage, kHdFeature, "dump", "true");
+        (void)psx_mod_feature_enable(kHdPackage, kHdFeature, value > 0);
+        (void)psx_mod_save_selection();
+        return;
     case PCS_S_MOVIE_FILTER: put(sp.key, kFmvIds[value < 0 ? 0 : value]); return;
     case PCS_S_DITHERING: put(sp.key, kDitherIds[value < 0 ? 0 : value]); return;
     case PCS_S_ANTIALIAS: put(sp.key, kAaIds[value < 0 ? 0 : value]); return;
@@ -670,7 +682,10 @@ void pcs_settings_init(void) {
     for (int i = 0; i < PCS_S_COUNT; ++i) g_value[i] = g_boot[i] = read_saved(i, s);
     refresh_live_values();
     g_boot_auto_res = g_value[PCS_S_RESOLUTION] == 7;
-    ct2_smooth_enable(g_value[PCS_S_SMOOTH]);
+    GpuHdTextureDiag hd{};
+    gpu_hd_textures_get_diag(&hd);
+    g_ai_textures = hd.replacements && hd.replacement_count && renderer_is_gl();
+    ct2_smooth_enable(g_value[PCS_S_SMOOTH] && !g_ai_textures);
 }
 
 int pcs_setting_info(int id, PcsValueInfo* out) {
@@ -700,7 +715,10 @@ void pcs_settings_sync_live(void) {
     refresh_live_values();
 }
 
-int pcs_setting_get(int id) { return id >= 0 && id < PCS_S_COUNT ? g_value[id] : 0; }
+int pcs_setting_get(int id) {
+    if (id == PCS_S_SMOOTH && g_ai_textures) return 0;      /* what runs; the player's own choice stays in g_value */
+    return id >= 0 && id < PCS_S_COUNT ? g_value[id] : 0;
+}
 int pcs_setting_default(int id) { return id >= 0 && id < PCS_S_COUNT ? spec_default(id) : 0; }
 
 int pcs_setting_enabled(int id) {
@@ -708,12 +726,12 @@ int pcs_setting_enabled(int id) {
     switch (id) {
     case PCS_S_WINDOW_SIZE: return g_value[PCS_S_SCREEN_MODE] == 0;
     case PCS_S_SCANLINE_STRENGTH: return g_value[PCS_S_SCANLINES] != 0;
-    case PCS_S_SHADER: return renderer_is_gl();
+    case PCS_S_SHADER: case PCS_S_AI_TEXTURES: return renderer_is_gl();
     case PCS_S_PERSPECTIVE: return g_value[PCS_S_PGXP] != 0;
     case PCS_S_ANISOTROPY: return g_value[PCS_S_MIPMAPS] != 0;
     case PCS_S_RENDER_THREAD: return renderer_is_gl();
     case PCS_S_PRESENT_THREAD: return renderer_is_gl() && g_value[PCS_S_RENDER_THREAD];
-    case PCS_S_SMOOTH: return kRendererValues[g_value[PCS_S_RENDERER]] != 0;
+    case PCS_S_SMOOTH: return kRendererValues[g_value[PCS_S_RENDERER]] != 0 && !g_ai_textures;
     case PCS_S_SUPERSAMPLE: return g_value[PCS_S_RESOLUTION] == 7;
     }
     (void)h;
@@ -726,9 +744,11 @@ const char* pcs_setting_disabled_reason(int id, int caps) {
     case PCS_S_SCANLINE_STRENGTH: return caps ? "TURN ON SCANLINES" : "Turn on Scanlines first.";
     case PCS_S_PERSPECTIVE: return caps ? "TURN ON PGXP" : "Turn on Wobble Fix first.";
     case PCS_S_ANISOTROPY: return caps ? "TURN ON MIPMAPS" : "Turn on Mipmaps first.";
-    case PCS_S_SHADER: case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
+    case PCS_S_SHADER: case PCS_S_AI_TEXTURES: case PCS_S_RENDER_THREAD: return caps ? "OPENGL ONLY" : "OpenGL renderer only.";
     case PCS_S_PRESENT_THREAD: return caps ? "NEEDS RENDER THREAD" : "Turn on Render Thread first.";
-    case PCS_S_SMOOTH: return caps ? "OPENGL OR VULKAN ONLY" : "OpenGL or Vulkan only.";
+    case PCS_S_SMOOTH:
+        if (g_ai_textures) return caps ? "OFF WITH AI TEXTURES" : "Off while AI Textures is on.";
+        return caps ? "OPENGL OR VULKAN ONLY" : "OpenGL or Vulkan only.";
     case PCS_S_SUPERSAMPLE: return caps ? "NEEDS AUTOMATIC SCALE" : "Needs Automatic scale.";
     }
     return nullptr;

@@ -215,6 +215,150 @@ int main(int argc, char **argv) {       /* "plays" for a second, then ends with 
 '''
 
 
+UPSCALER_STUB = r'''
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {       /* "enlarges" by copying the answers the test prepared; notes what it was given */
+    char in[600] = "", out[600] = "", home[600], a[1300], b[1300];
+    WIN32_FIND_DATAA f;
+    for (int i = 1; i + 1 < argc; i++) {
+        if (!strcmp(argv[i], "-i")) strcpy(in, argv[i + 1]);
+        if (!strcmp(argv[i], "-o")) strcpy(out, argv[i + 1]);
+    }
+    GetModuleFileNameA(0, home, sizeof home);
+    strcpy(strrchr(home, '\\'), "");
+    snprintf(a, sizeof a, "%s\\ran.txt", home);
+    FILE *ran = fopen(a, "w");
+    fprintf(ran, "%lu %d", GetCurrentProcessId(), GetConsoleWindow() != 0);
+    fclose(ran);
+    snprintf(a, sizeof a, "%s\\slow", home);
+    if (GetFileAttributesA(a) != INVALID_FILE_ATTRIBUTES) Sleep(30000);
+    snprintf(a, sizeof a, "%s\\*.png", in);
+    HANDLE h = FindFirstFileA(a, &f);
+    do {
+        snprintf(a, sizeof a, "%s\\%s", in, f.cFileName);
+        snprintf(b, sizeof b, "%s\\seen\\%s", home, f.cFileName);
+        CopyFileA(a, b, 0);
+        snprintf(a, sizeof a, "%s\\answers\\%s", home, f.cFileName);
+        snprintf(b, sizeof b, "%s\\%s", out, f.cFileName);
+        CopyFileA(a, b, 0);
+    } while (FindNextFileA(h, &f));
+    return 0;
+}
+'''
+
+
+def ai_textures(home, toolchain, launcher, play, expect):
+    """AI Textures on: the launcher asks before it downloads, enlarges what the game collected, and always starts the game."""
+    from PIL import Image
+    pack, tool, state = home / "mods/texture-packs/SLUS-00695", home / "upscaler", home / "mods/state.toml"
+    dumps, made, said = pack / "dumps/deeper", pack / "replacements", home / "said.txt"
+    dumps.mkdir(parents=True)
+    plain = Image.new("RGBA", (20, 12), (200, 40, 10, 255))
+    shape = Image.new("RGBA", (16, 16), (0, 0, 0, 0))           # a square, its lower half as the game draws half transparent
+    shape.paste((10, 90, 200, 255), (4, 4, 12, 8))
+    shape.paste((10, 90, 200, 143), (4, 8, 12, 12))
+    plain.save(dumps / "plain.png")
+    shape.save(dumps / "shape.png")
+
+    def picture(path):
+        with Image.open(path) as f:
+            return f.convert("RGBA")
+
+    def option(on):
+        state.write_text('format_version = 2\n\n[[feature]]\npackage_id = "psx.enhancement.hd-textures"\nid = "hd-textures"\nenabled = %s\n'
+                         '[feature.values]\ndump = "true"\n\n[[feature]]\npackage_id = "ct2.smooth"\nid = "smooth"\nenabled = true\n' % on)
+
+    def start(url=None, wait=1.5):
+        """The launcher, and whether the game started without being asked."""
+        with open(said, "wb") as out:
+            if url:
+                env["CT2_LAUNCHER_TEST_UPSCALER"] = url
+            p = launcher(*play, "0", stdout=out)
+            env.pop("CT2_LAUNCHER_TEST_UPSCALER", None)
+        return p, wait_for(played, wait)
+
+    env, played = launcher.env, (home / "played.txt").exists
+
+    def key(name):
+        code, scan = {"Enter": (0x0D, 0x1C), "Up": (0x26, 0x148), "Esc": (0x1B, 1)}[name]
+        for message, bits in (0x0100, 1), (0x0101, 0xC0000001):
+            u32.PostMessageW(window("SDL_app"), message, code, ctypes.c_long(scan << 16 | bits).value)
+        time.sleep(0.3)
+
+    option("false")
+    p, ran = start(wait=5)
+    expect("AI Textures off starts the game as ever", ran and exits(p) and not tool.exists())
+    option("true")
+    p, ran = start()
+    hidden_desktop.picture(window("SDL_app")).save(WORK / "shots/launcher-ask.png")
+    expect("with it on and no program yet the launcher asks first", not ran and p.poll() is None)
+    key("Enter")
+    expect("and no starts the game without a download", wait_for(played, 5) and exits(p) and not list(home.glob("upscaler*")), list(home.glob("*")))
+    p, ran = start()
+    key("Esc")
+    expect("Back leads to the menu", not wait_for(played, 1.5) and p.poll() is None)
+    p.kill()
+    (home / "wrong.zip").write_bytes(b"not it")
+    for url, words, name in ((None, "did not work", "a download that fails"),
+                             ((home / "wrong.zip").as_uri(), "not the expected", "a file that is not the expected one")):
+        p, ran = start(url)
+        key("Up")
+        key("Enter")
+        expect("%s is refused, and the game starts" % name, not ran and wait_for(played, 15) and exits(p) and words in said.read_text()
+               and not list(home.glob("upscaler*")), (said.read_text(), list(home.glob("upscaler*"))))
+
+    (tool / "answers").mkdir(parents=True)
+    (tool / "seen").mkdir()
+    (home / "upscaler.c").write_text(UPSCALER_STUB)
+    subprocess.run([str(toolchain / "bin/clang.exe") if toolchain else "clang", "upscaler.c", "-o", "upscaler/realesrgan-ncnn-vulkan.exe"],
+                   cwd=home, check=True)
+    (tool / "slow").write_text("")
+    p, ran = start()
+    running = wait_for(lambda: (tool / "ran.txt").exists() and (tool / "ran.txt").read_text())
+    hidden_desktop.picture(window("SDL_app")).save(WORK / "shots/launcher-enlarge.png")
+    key("Esc")
+    expect("a cancel stops the program and starts the game", not ran and running and wait_for(played, 5) and exits(p)
+           and not alive(int(running.split()[0])) and not (pack / "work").exists(), (ran, running))
+    expect("the program opens no window of its own", running and running.split()[1] == "0", running)
+    (tool / "slow").unlink()
+    p, ran = start(wait=10)
+    expect("a program that fails does not stop the game either", ran and exits(p)
+           and "could not be enlarged" in said.read_text() and not list(made.glob("*")), (ran, said.read_text()))
+    Image.new("RGB", (144, 112), (201, 41, 11)).save(tool / "answers/plain.png")
+    Image.new("RGB", (128, 128), (11, 91, 201)).save(tool / "answers/shape.png")
+    p, ran = start(wait=10)
+    expect("the collected textures are enlarged before the game starts", ran and exits(p)
+           and sorted(f.name for f in made.iterdir()) == ["plain.png", "shape.png"] and not (pack / "work").exists(), said.read_text())
+    given = picture(tool / "seen/shape.png")
+    expect("the program gets them with a border and nothing transparent",
+           given.size == (32, 32) and given.getcolors() == [(1024, (10, 90, 200, 255))], given.getcolors())
+    big = picture(made / "shape.png")
+    alpha = big.getchannel("A")
+    expect("they come out 4 times as large with the game's own kinds of transparency",
+           big.size == (64, 64) and picture(made / "plain.png").size == (80, 48) and {v for _, v in alpha.getcolors()} == {0, 143, 255}
+           and [alpha.getpixel(at) for at in ((32, 24), (32, 40), (10, 10), (32, 12), (32, 19))] == [255, 143, 0, 0, 255]
+           and big.getpixel((32, 24)) == (11, 91, 201, 255), alpha.getcolors())
+    (tool / "ran.txt").unlink()
+    p, ran = start(wait=5)
+    expect("and only once", ran and exits(p) and not (tool / "ran.txt").exists())
+
+    real = WORK / "upscaler/zip/r.zip"                          # kept from an earlier test, with the owner's yes
+    if not real.exists():
+        print("SKIP the real Real-ESRGAN: not in", real)
+        return
+    shutil.rmtree(tool)
+    shutil.rmtree(made)
+    p, ran = start(real.as_uri())
+    key("Up")
+    key("Enter")
+    ran = wait_for(played, 60)
+    got = {f.name: picture(f) for f in made.glob("*")}
+    expect("the real program is checked, unpacked and used", ran and exits(p) and len(got) == 2 and got["plain.png"].size == (80, 48)
+           and all(abs(a - b) < 12 for a, b in zip(got["plain.png"].getpixel((40, 24)), (200, 40, 10, 255))), (said.read_text(), got))
+
+
 def readable(data):
     """The same image with a file list, which the launcher reads: SYSTEM.CNF, at sector 23."""
     def entry(lba, size, name):
@@ -242,6 +386,8 @@ def own_launcher(exe, toolchain, env, expect):
         (home / "played.txt").unlink(missing_ok=True)
         started.append(hidden_desktop.Process([home / "ClockTower2.exe", "--no-default-search", *args], home, env, stdout))
         return started[-1]
+
+    launcher.env = env
 
     def shown():
         return bool(u32.IsWindowVisible(window("SDL_app") or 0))
@@ -282,6 +428,8 @@ def own_launcher(exe, toolchain, env, expect):
         expect("in a build from source it copies the repository's cards",
                [c.read_bytes() for c in (repo / "saves/backup").glob("*/card1.mcd")] == [b"mine"])
         expect("a changed card is, and ten copies are kept", copies() and copies()[-1].read_bytes() == b"two" and len(kept) == 10, kept)
+
+        ai_textures(home, toolchain, launcher, play, expect)
 
         def light(disc):
             """Share of the menu's picture that is clearly blue, which is the mask's light; the text is only thin lines."""

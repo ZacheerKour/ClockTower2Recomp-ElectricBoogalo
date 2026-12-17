@@ -48,6 +48,9 @@ static const PcsRow kGraphics[] = {
     V(PCS_S_DITHERING, "DITHERING", "Dithering"),
     H("TEXTURES", "Textures"),
     V(PCS_S_TEXTURE_FILTER, "TEXTURES", "Texture Filter"),
+#ifdef _WIN32                          /* the launcher enlarges them with a Windows program */
+    V(PCS_S_AI_TEXTURES, "AI TEXTURES", "AI Textures"),
+#endif
     V(PCS_S_MOVIE_FILTER, "MOVIES", "Movie Filter"),
     V(PCS_S_MIPMAPS, "MIPMAPS", "Mipmaps"),
     V(PCS_S_ANISOTROPY, "ANISOTROPY", "Anisotropy"),

@@ -21,3 +21,8 @@ Fetched as submodules at a pinned commit:
 Downloaded by the setup on your PC and not redistributed here: the
 [RetroPorting toolchain](https://github.com/RetroPortingToolKit/RetroPorting-Toolchains) (Clang, CMake, Ninja and Python)
 and the sources PSXRecomp's build fetches (SDL among them), each under its own licence.
+
+Downloaded by the launcher only if you turn on AI Textures and say yes, and not redistributed here:
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 0.2.5.0 for Windows (`realesrgan-ncnn-vulkan`, BSD 3-Clause,
+with ncnn, BSD 3-Clause, and the `realesr-animevideov3` model). The pictures it makes come from your disc: keep them to
+yourself.

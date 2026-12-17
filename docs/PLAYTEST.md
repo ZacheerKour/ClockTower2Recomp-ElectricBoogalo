@@ -14,10 +14,13 @@ the default settings first. Each start keeps a recording of your buttons and of 
 2. **Save in the hall.** Pause Menu > Save Game. Quit, start again, and take Data Load on the title screen.
 3. **Change a setting in the game.** Pause Menu > PC Settings: the Screen Mode, then the Render Scale. Quit
    and start again: is it still set?
-4. **Change a key or a button** under PC Settings > Buttons and Keys, then use it.
-5. **Change hands.** Move between mouse, keyboard and controller in a room and in the menus.
-6. **Meet an enemy**, get away, and be caught once (Game Over, then load).
-7. **Play on for 30 minutes or more.** Later chapters matter most: no script has been there.
+4. **AI Textures** (optional, Windows): turn it on under PC Settings > Graphics, quit, play the first rooms,
+   quit and start again with the launcher. Does it ask before the download? Are walls, floors and pictures
+   sharper, and is all text as before?
+5. **Change a key or a button** under PC Settings > Buttons and Keys, then use it.
+6. **Change hands.** Move between mouse, keyboard and controller in a room and in the menus.
+7. **Meet an enemy**, get away, and be caught once (Game Over, then load).
+8. **Play on for 30 minutes or more.** Later chapters matter most: no script has been there.
 
 ## What to look at
 
@@ -41,6 +44,9 @@ the default settings first. Each start keeps a recording of your buttons and of 
 - There is no HDR output.
 - The game's folder may only have English letters in its path. The disc can be anywhere.
 - A setting marked RESTART TO APPLY changes at the next start.
+- **AI Textures** turns Smooth Motion off (30 pictures a second) once enlarged textures are there. The game
+  collects textures while you play, and the launcher enlarges them at the next start, so a room you have not
+  been to looks as before. An emulator save state can leave them out.
 
 ## Tested by script only
 

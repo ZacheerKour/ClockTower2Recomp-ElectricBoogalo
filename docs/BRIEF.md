@@ -36,14 +36,21 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   the result to `disc/<name size-date>`. Its last status line starts with `ERROR: ` on
   failure and `Play.exe` shows that text. `Play.exe` runs it in a kill-on-close job.
 - After changing `tools/bootstrap.cpp`, run `devtest.py play-exe` and commit `Play.exe`.
+- Textures (`ct2-8b6`, done 2026-12-17): xBR is a Texture Filter choice. **AI Textures** (Graphics page, Windows and OpenGL)
+  turns on the engine's `psx.enhancement.hd-textures` with `replacements` and `dump` (mods/state.toml; the engine collects
+  into `mods/texture-packs/SLUS-00695/dumps`). `launcher/src/textures.cpp`, at PLAY: asks, fetches Real-ESRGAN 0.2.5.0 with
+  `curl.exe` (pinned SHA-256), unpacks 4 files to `upscaler/`, enlarges each dump without a replacement 4 times
+  (`realesr-animevideov3`; edge of 8 repeated, transparent parts filled, alpha kept at 0/143/255), into `replacements`. Any
+  failure or Esc starts the game. Smooth Motion is off only while replacements are loaded (`g_ai_textures`), since the
+  half-way pictures cannot show them (`ct2-2w5`); `CT2_LAUNCHER_TEST_UPSCALER` gives the tests another address.
 
 ## Goals (2026-12-17)
 
 | Goal | Status | Next gap |
 |---|---|---|
 | G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. 100 and 144 on a monitor of that rate (`devtest.py fast`, the engine only told so), 73-79 on a completely full graphics card. Scripted input, RTX 4070 SUPER | a person looking at a fast monitor; later chapters |
-| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; Vulkan stays off the menu, see Next step |
-| G3 Launcher | Partial: `devtest.py launcher` 47/47, with the disc's picture, card copies and the return after an error, which names the game's report | `Play.exe` on a second screen with another scale, never seen |
+| G2 Settings menu | Partial: `devtest.py check` 69/69 on 2026-12-17 (AI Textures row included), with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; Vulkan stays off the menu, see Next step |
+| G3 Launcher | Partial: `devtest.py launcher` 61/61 (AI Textures included, real Real-ESRGAN too), with the disc's picture, card copies and the return after an error, which names the game's report | `Play.exe` on a second screen with another scale, never seen |
 | G4 Playtest-ready | Pass by script (`devtest.py clone` 16/16 at `aad727b`, 2026-12-17): a clean clone with no tools but Git builds, opens the launcher, and with a controller reaches the first room (true picture of the window, 30 steps a second, sound), changes a key and a button, saves, and loads the save back. `docs/PLAYTEST.md` is the tester's page | a person playing |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
 
@@ -75,6 +82,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   `XInput1_4.dll` of ours beside the game is a real controller to SDL and copies the picture just before the game shows it
   (`SwapBuffers` in the game's import table), memory is read from outside, sound goes to a file. With `keep` the folder
   `%TEMP%/ct2-clean-clone` stays and is used again (it has the commit it was cloned at); without it the folder goes.
+- `devtest.py ai` (part of `check`, 4 minutes; 7 the first time, which collects the hall's textures into
+  `build/devtest/ai-dumps`) checks AI Textures with a green made-up pack.
 - `tools/textures.py` compares the texture filters and texture packs in the hall, in a 1856x1392 window at 8x.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
 - `devtest.py smooth`, `movie`, `states`, `wide`, `vulkan` and `fast` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
@@ -142,6 +151,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - `0x8006F344` as a 60 Hz clock: it goes up about 64 times a second. Pictures (`0x8006F350`) are exact.
 - Trying a texture pack after loading a save state: 0 of 834,349 draws used it, because the state does not say which textures
   were loaded. Start with New Game: 83% in the hall. The Texture Filter choice Stable looks the same as Nearest in a still room.
+- `devtest.walk` twice in a row in the hall: the second time the pointer stops short now and then (seen twice in 4 runs). Load
+  the room again or measure from the first walk (`walking_rate(d, pictures)`).
 - Judging a texture pack by one picture, or by the engine's `applied_draws`: with Smooth Motion every other picture lacks the pack while
   the count says all is well. `tools/textures.py` takes its picture without Smooth Motion and then counts the ones that differ.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
@@ -156,32 +167,10 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 ## Next step
 
-1. `ct2-8b6`, textures: compared; the owner chose both. xBR (Texture Filter row, Nearest = off): stair-steps on slanted edges
-   go, the same in the half-way pictures, 60 a second; it works only where a texel covers 2 or more window pixels. AI packs (the engine's
-   `psx.enhancement.hd-textures` with Real-ESRGAN, downloaded with the owner's yes to `build/devtest/upscaler/`; 118 textures in 1 to
-   4 seconds, 83% of what is drawn in the hall): x4plus is sharp but invents lines on walls and in pictures, animevideov3 is soft and
-   true. **But with Smooth Motion a pack flickers**: the half-way pictures show the original textures, because the engine's
-   `PsxPresentationMaterial` has no field for a replacement. So a pack needs Smooth Motion off (30 pictures), or a change in the engine.
-   Engine limit: `ct2-2w5`. Picture: `build/devtest/textures/compare.png` (brightened 1.5 times).
-   **Build the option now** (nothing of it exists yet; a plan from reading the code, not tried):
-   - Row "AI Textures" Off/On under Textures (Graphics page; `pcs.h`, `pcs_ui.c`, `pcs_settings.cpp`), off by default, RESTART TO APPLY, OpenGL
-     only. Saves like Smooth Motion does, in `mods/state.toml`: `psx_mod_feature_enable("psx.enhancement.hd-textures", "hd-textures", on)`,
-     options `replacements` and `dump` both true (the engine's draw code handles both at once), then `psx_mod_save_selection()`.
-   - While it is active this session, Smooth Motion is off and its row says why; the player's own Smooth Motion choice stays saved.
-   - Folder: the engine makes `mods/texture-packs/<game-id>/{dumps,replacements}` by itself (`mod_runtime.cpp:1917`), outside
-     `mods/bundled`, which builds overwrite. Textures are collected while playing and are enlarged before the next start.
-   - The launcher, at PLAY with the option on: no upscaler yet = its Ask screen offers the download (name, source, 45 MB; no = play without);
-     then fetch, check SHA-256 `abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d`, unpack (miniz is linked in).
-     Then enlarge each dump that has no replacement, as `enlarge()` in `tools/textures.py` does: edge of 8 repeated, transparent parts filled
-     from their neighbours, alpha kept at 0, 143 or 255. Model `realesr-animevideov3` (true to the art; x4plus invents lines). A failure
-     or a cancel must never stop the game from starting. Linux: no tested archive, so hide the row or say so there.
-   - Open: does the game read the folder if it is started without the launcher (yes, with what is there); menu text and captions in
-     textures (a "Chapter" title and the HUMAN logo are in the dumps): look at them enlarged.
-   - Checks: `devtest.py check` (row, saved, Smooth Motion off, pack drawn in every picture), `launcher` (with a made-up upscaler and no download).
-     Then README, `docs/PLAYTEST.md`, `THIRD_PARTY.md`. No texture or upscaler in the repository or a release.
-2. Nothing else is ready that does not need the owner or the engine's authors (`ct2-33k.8`, `ct2-dqg`, `ct2-pn3.2`).
-3. Questions for the owner: a push of this branch; a look at their fast monitor; a play test with `docs/PLAYTEST.md`.
-4. Tell the owner: their own settings.toml may still say
+1. Nothing is ready that does not need the owner or the engine's authors (`ct2-33k.8`, `ct2-dqg`, `ct2-pn3.2`, `ct2-2w5`).
+2. Questions for the owner: a push of this branch; a look at their fast monitor; a play test with `docs/PLAYTEST.md`
+   (step 4 there is AI Textures).
+3. Tell the owner: their own settings.toml may still say
    `present_thread = false`: turn the row on (Performance page) and look at their 100 Hz monitor. `build/quick` is older.
 
 Vulkan is measured (60 pictures, `devtest.py vulkan`) and stays off the menu: no Shader, no Render Thread, no more than

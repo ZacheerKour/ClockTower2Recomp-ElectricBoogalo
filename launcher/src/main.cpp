@@ -5,6 +5,7 @@
 #include "disc_scan.h"
 #include "movie_frame.h"
 #include "text.h"
+#include "textures.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -114,6 +115,9 @@ private:
     void play();
     void launch(const fs::path& disc);
     void start_unpack();
+    void start_textures(bool download);
+    void start_game(const fs::path& disc);
+    fs::path game_path() const;
     void back_up_cards();
     void watch_game();
 
@@ -202,6 +206,13 @@ private:
     bool unpack_finished_ = false;
     fs::path unpack_out_;
     std::string unpack_err_;
+
+    // AI Textures: the same thread and screens, on the way to starting the game
+    enum class Job { Disc, Textures };
+    Job job_ = Job::Disc;                         // what the Ask and Unpack screens are about
+    Progress tex_;
+    fs::path next_disc_;                          // to start once the textures are done
+    double start_at_ = 0;                         // a failure stays readable until then, then the game starts
 };
 
 // ---------------------------------------------------------------- discs
@@ -307,6 +318,7 @@ void App::play() {
     const DiscInfo* d = chosen();
     if (!d || !playable(*d)) return;
     if (d->verdict == Verdict::Incomplete) {
+        job_ = Job::Disc;
         screen_ = Screen::Ask;
         ask_sel_ = 1;
         return;
@@ -318,6 +330,7 @@ void App::play() {
 void App::start_unpack() {
     const DiscInfo* d = chosen();
     if (!d || unpack_running_) return;
+    job_ = Job::Disc;
     screen_ = Screen::Unpack;
     unpack_cancel_ = false;
     unpack_done_ = 0;
@@ -351,11 +364,58 @@ void App::start_unpack() {
     });
 }
 
-void App::launch(const fs::path& disc) {
+fs::path App::game_path() const {
     fs::path game = opt_.game.empty() ? exe_dir_ / CT2_GAME_EXE : opt_.game;
 #ifdef _WIN32
     if (game.extension() != ".exe") game += ".exe";
 #endif
+    return game;
+}
+
+// The way to the game: with AI Textures on, the textures come first. Whatever happens there, the game starts.
+void App::launch(const fs::path& disc) {
+    const fs::path dir = game_path().parent_path();
+    std::error_code ec;
+    if (!ai_textures_on(dir) || !fs::exists(game_path(), ec)) { start_game(disc); return; }
+    next_disc_ = disc;
+    if (have_upscaler(dir)) { start_textures(false); return; }
+    job_ = Job::Textures;
+    screen_ = Screen::Ask;
+    ask_sel_ = 1;
+}
+
+void App::start_textures(bool download) {
+    if (unpack_running_) return;
+    job_ = Job::Textures;
+    screen_ = Screen::Unpack;
+    tex_.cancel = false;
+    tex_.download = download;
+    tex_.done = tex_.total = 0;
+    {
+        std::lock_guard<std::mutex> lock(unpack_mu_);
+        unpack_finished_ = false;
+    }
+    unpack_running_ = true;
+    if (unpack_thread_.joinable()) unpack_thread_.join();
+    unpack_thread_ = std::thread([this, download, dir = game_path().parent_path()]() {
+        std::string err;
+        bool ok = false;
+        try {
+            ok = (!download || fetch_upscaler(dir, tex_, err)) && enlarge_textures(dir, tex_, err);
+        } catch (const std::exception&) {
+            err = "The textures could not be enlarged";
+        }
+        std::lock_guard<std::mutex> lock(unpack_mu_);
+        unpack_ok_ = ok;
+        unpack_err_ = err;
+        unpack_finished_ = true;
+        unpack_running_ = false;
+    });
+}
+
+void App::start_game(const fs::path& disc) {
+    screen_ = Screen::Main;
+    const fs::path game = game_path();
     std::error_code ec;
     if (!fs::exists(game, ec)) {
         say("The game is missing: " + game.filename().u8string());
@@ -515,12 +575,17 @@ void App::confirm() {
         screen_ = Screen::Main;
         sel_ = 0;
     } else if (screen_ == Screen::Ask) {
-        if (ask_sel_ == 0) {
+        if (job_ == Job::Textures) {
+            if (ask_sel_ == 0) start_textures(true);
+            else start_game(next_disc_);
+        } else if (ask_sel_ == 0) {
             screen_ = Screen::Main;
             if (const DiscInfo* d = chosen()) launch(d->path);
         } else {
             screen_ = Screen::Main;
         }
+    } else if (start_at_ > 0) {
+        start_at_ = 1;                            // read it, go on
     }
 }
 
@@ -533,7 +598,10 @@ void App::back() {
         break;
     case Screen::Discs: screen_ = Screen::Main; break;
     case Screen::Ask: screen_ = Screen::Main; break;
-    case Screen::Unpack: unpack_cancel_ = true; break;
+    case Screen::Unpack:
+        if (start_at_ > 0) start_at_ = 1;
+        unpack_cancel_ = tex_.cancel = true;
+        break;
     }
 }
 
@@ -876,7 +944,9 @@ void App::draw_prompts() {
         no = name(l2).empty() ? "B" : name(l2);
     }
     const std::string verb_ok = screen_ == Screen::Unpack ? "" : "SELECT";
-    const std::string verb_no = screen_ == Screen::Main ? "EXIT" : screen_ == Screen::Unpack ? "CANCEL" : "BACK";
+    const std::string verb_no = screen_ == Screen::Main ? "EXIT"
+                                : screen_ != Screen::Unpack ? "BACK"
+                                : job_ == Job::Textures ? "PLAY WITHOUT WAITING" : "CANCEL";
     const float px = 12, y = 452, tr = P(1.2f);
     float x = 30;
     auto word = [&](const std::string& s) {
@@ -979,11 +1049,16 @@ void App::draw_discs() {
 
 void App::draw_ask() {
     title_row("PLAY", 320, 18, 33, 1.f, true, true);
+    const bool textures = job_ == Job::Textures;
     const float x = 80, y = 110, w = 480, h = 112;
     window_box(x, y, w, h);
-    shadow_text(book_, 17, "Missing movies and voices", x + 16, y + 10, kYellow);
+    shadow_text(book_, 17, textures ? "AI Textures" : "Missing movies and voices", x + 16, y + 10, kYellow);
     // word-wrapped to the window, so it reads the same in any window size
-    const std::string msg = "This .iso keeps only part of each sector, so the game's movies and voices are "
+    const std::string msg = textures
+        ? "AI Textures is on in PC Settings. It needs the program Real-ESRGAN (45 MB, from "
+          "github.com/xinntao/Real-ESRGAN). It runs on this PC only. The game collects its textures while "
+          "you play, and they are enlarged the next time you start it."
+        : "This .iso keeps only part of each sector, so the game's movies and voices are "
                             "lost. A .cue/.bin, .chd or .zip of the disc has everything.";
     std::string line;
     float ly = y + 40;
@@ -1003,7 +1078,7 @@ void App::draw_ask() {
         pos = end + 1;
     }
     if (!line.empty()) shadow_text(book_, 17, line, x + 16, ly, kWhite);
-    static const char* rows[] = {"PLAY ANYWAY", "BACK"};
+    const char* rows[] = {textures ? "DOWNLOAD IT" : "PLAY ANYWAY", textures ? "PLAY WITHOUT IT" : "BACK"};
     for (int i = 0; i < 2; ++i) {
         const float ry = 250 + i * 44.f;
         title_row(rows[i], 320, ry, 26, ask_sel_ == i ? 1.f : 0.f, true, true);
@@ -1012,23 +1087,27 @@ void App::draw_ask() {
 }
 
 void App::draw_unpack() {
-    title_row("UNPACKING", 320, 18, 33, 1.f, true, true);
+    const bool textures = job_ == Job::Textures, megabytes = !textures || tex_.download;
+    title_row(!textures ? "UNPACKING" : "AI TEXTURES", 320, 18, 33, 1.f, true, true);
     const float x = 80, y = 150, w = 480, h = 104;
     window_box(x, y, w, h);
     const DiscInfo* d = chosen();
-    shadow_text(book_, 16, book_.fit(ren_, P(16), d ? d->path.filename().u8string() : "", P(w - 32)), x + 16,
-                y + 10, kWhite);
-    const double total = double(std::max<std::uint64_t>(1, unpack_total_.load()));
-    const double frac = std::clamp(double(unpack_done_.load()) / total, 0.0, 1.0);
+    const std::string what = start_at_ > 0 ? msg_
+                             : !textures ? (d ? d->path.filename().u8string() : "")
+                             : tex_.download ? "Downloading Real-ESRGAN" : "Enlarging the textures the game collected";
+    shadow_text(book_, 16, book_.fit(ren_, P(16), what, P(w - 32)), x + 16, y + 10, kWhite);
+    const std::uint64_t done = textures ? tex_.done : unpack_done_, all = textures ? tex_.total : unpack_total_;
+    const double frac = std::clamp(double(done) / double(std::max<std::uint64_t>(1, all)), 0.0, 1.0);
     const float bx = x + 16, by = y + 44, bw = w - 32, bh = 14;
     fill(bx, by, bw, bh, rgb(20, 0, 0));
     fill(bx, by, float(bw * frac), bh, kBar);
     fill(bx, by, float(bw * frac), bh * 0.4f, rgb(170, 20, 20));
     const std::string pct = std::to_string(int(frac * 100)) + "%   " +
-                            std::to_string(unpack_done_.load() >> 20) + " / " +
-                            std::to_string(unpack_total_.load() >> 20) + " MB";
+                            std::to_string(megabytes ? done >> 20 : done) + " / " +
+                            std::to_string(megabytes ? all >> 20 : all) + (megabytes ? " MB" : "");
     shadow_text(book_, 14, pct, x + 16, y + 68, kGrey);
-    shadow_text(book_, 13, "Into the game's disc folder. This happens once.", x + 16, y + 132, kGrey);
+    shadow_text(book_, 13, start_at_ > 0 ? "The game starts without them." : textures ? "The game starts when this is done."
+                           : "Into the game's disc folder. This happens once.", x + 16, y + 132, kGrey);
 }
 
 void App::draw() {
@@ -1137,7 +1216,15 @@ int App::run() {
             std::lock_guard<std::mutex> lock(unpack_mu_);
             if (unpack_finished_) {
                 unpack_finished_ = false;
-                if (unpack_ok_) {
+                if (job_ == Job::Textures) {
+                    if (unpack_ok_ || tex_.cancel) {
+                        start_game(next_disc_);
+                    } else {
+                        say(unpack_err_, 6.0);
+                        SDL_Log("AI Textures: %s", unpack_err_.c_str());
+                        start_at_ = now + 5;
+                    }
+                } else if (unpack_ok_) {
                     DiscInfo d;
                     if (identify(unpack_out_, d) && playable(d)) {
                         discs_.push_back(d);
@@ -1155,6 +1242,10 @@ int App::run() {
                 }
             }
         }
+        if (start_at_ > 0 && now >= start_at_) {
+            start_at_ = 0;
+            start_game(next_disc_);
+        }
         for (int i = 0; i < 5; ++i) {
             const float target = (screen_ == Screen::Main && i == sel_) ? 1.f : 0.f;
             glow_[std::size_t(i)] += (target - glow_[std::size_t(i)]) * float(std::min(1.0, dt * 9.0));
@@ -1170,7 +1261,7 @@ int App::run() {
         draw();
         if (!vsync) SDL_Delay(16);
     }
-    unpack_cancel_ = true;
+    unpack_cancel_ = tex_.cancel = true;
     if (unpack_thread_.joinable()) unpack_thread_.join();
     scan_.stop();
     if (pad_) SDL_CloseGamepad(pad_);

@@ -28,6 +28,7 @@ add_executable(ct2-launcher
     "${_ct2_dir}/src/disc_scan.cpp"
     "${_ct2_dir}/src/movie_frame.cpp"
     "${_ct2_dir}/src/text.cpp"
+    "${_ct2_dir}/src/textures.cpp"
     "${_ct2_gen}/font_data.h")
 target_include_directories(ct2-launcher PRIVATE "${_ct2_gen}" "${_ct2_dir}/third_party")
 target_compile_definitions(ct2-launcher PRIVATE "CT2_GAME_EXE=\"${_ct2_game}\"")

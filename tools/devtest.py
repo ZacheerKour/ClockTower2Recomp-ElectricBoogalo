@@ -12,8 +12,9 @@ player's window, saves or settings.
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
                                              the first time, then from a save state), with its frame rate
-  python tools/devtest.py movie | states | wide | vulkan | fast   only the check of the opening movie, of input after a save
-                                             state, of widescreen or Vulkan (both need Pillow), or of monitors faster than 60 Hz
+  python tools/devtest.py movie | states | wide | vulkan | fast | ai   only the check of the opening movie, of input after a
+                                             save state, of widescreen or Vulkan (both need Pillow), of monitors faster than 60 Hz,
+                                             or of AI Textures (needs Pillow; 4 minutes, the first time 7)
   python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -394,12 +395,15 @@ def not_narrow(d, name):
     return None if ok else (w, h, box)
 
 
-def walking_rate(d):
-    """Alyssa walks through the hall: (different pictures per second, the game's own pictures, vblanks, seconds)."""
+def walking_rate(d, pictures=None):
+    """Alyssa walks through the hall: (different pictures per second, the game's own pictures, vblanks, seconds).
+    pictures: a list that gets what was shown."""
     walk(d, 110, 130)
     d.wait(60)
     first, at, begun = u32(d, PICTURES), d.frame(), time.time()
     seen = shown(d)
+    if pictures is not None:
+        pictures += seen
     new = sum(a[3] != b[3] for a, b in zip(seen, seen[1:])) * 1e9 / (seen[-1][2] - seen[0][2])
     return new, u32(d, PICTURES) - first, d.frame() - at, time.time() - begun
 
@@ -501,6 +505,8 @@ def check():
     opening_movie(expect)
     state_input(expect)
     widescreen(expect)
+    if os.name == "nt":
+        ai_textures(expect)
     if os.name == "nt":
         screen_modes(expect, saved)
     return report(results)
@@ -740,6 +746,89 @@ def widescreen(expect):
         proc.wait(15)
 
 
+def ai_textures(expect):
+    """The AI Textures row: what it saves, the collecting, Smooth Motion off and back, and the pack in every picture.
+    The launcher makes the real pack; this one is the hall's textures in green, so a picture without it is easy to tell."""
+    from PIL import Image
+    pack, kept, state = GAME / "mods/texture-packs/SLUS-00695", WORK / "ai-dumps", GAME / "mods/state.toml"
+
+    def again():
+        nonlocal proc, d
+        stop(d)
+        proc.wait(40)
+        proc, d = start(keep=True)
+
+    def to_hall():                                      # not from a save state: after one a pack matches nothing
+        new_game(d)
+        seen = []
+        new, made, ticks, took = walking_rate(d, seen)
+        return new, abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, seen
+
+    def on():
+        part = [p for p in state.read_text(encoding="utf-8").split("[[feature]]") if 'package_id = "psx.enhancement.hd-textures"' in p]
+        return bool(part) and "enabled = true" in part[0] and 'dump = "true"' in part[0] and 'replacements = "true"' in part[0]
+
+    proc, d = start()
+    try:
+        open_settings(d, 1)                             # Graphics
+        row(d, 6); key(d, "Right", 12)
+        d.shot(str(SHOTS / "graphics.png"))
+        expect("the AI Textures row turns on for the next start", pcs(d)["value"] == "ON" and pcs(d)["restart"] == 1 and on(), pcs(d))
+        again()
+        d.wait(60)
+        expect("with nothing enlarged yet Smooth Motion stays on", smooth(d)["mode"] == 1 and d.c.call("hd_textures")["dump"], smooth(d))
+        if not kept.is_dir():
+            new, right, _ = to_hall()
+            expect("collecting textures costs no pictures", abs(new - 60) < 2 and right, (new, right))
+            stop(d)
+            proc.wait(40)
+            shutil.copytree(pack / "dumps", kept)
+        files = {f.name: f for f in kept.rglob("*.png")}
+        expect("the hall's textures are collected", len(files) > 80, len(files))
+        (pack / "replacements").mkdir(parents=True, exist_ok=True)
+        for name, f in files.items():
+            with Image.open(f) as i:
+                r, g, b, a = i.convert("RGBA").resize((i.width * 4, i.height * 4), Image.NEAREST).split()
+            Image.merge("RGBA", (r.point(lambda v: v // 4), g.point(lambda v: 80 + v // 2), b.point(lambda v: v // 4), a)).save(pack / "replacements" / name)
+        shutil.rmtree(pack / "dumps")
+        again()
+        open_settings(d, 2)                             # Performance
+        row(d, 4); key(d, "Right", 12)                  # Smooth Motion
+        seen, fonts = pcs(d), json.loads(d.c.call("mod_cmd", name="pcs_fontcheck")["reply"])
+        d.shot(str(SHOTS / "ai-performance.png"))
+        expect("with enlarged textures Smooth Motion is off and its row says why",
+               smooth(d)["mode"] == 0 and seen["value"] == "OFF" and seen["notice"] == "OFF WITH AI TEXTURES" and fonts["ok"], (smooth(d), seen, fonts))
+        again()
+        new, right, seen = to_hall()
+        green = []
+        for w, h, _, rgba in seen:
+            p = bytes.fromhex(rgba)
+            green.append(sum(y > x + 25 and y > z + 25 for x, y, z in zip(p[::44], p[1::44], p[2::44])) / len(p[::44]))
+        d.shot(str(SHOTS / "ai.png"))
+        expect("the enlarged textures are in every picture", len(green) > 20 and min(green) > 0.25 and min(green) > 0.8 * max(green), green)
+        expect("30 pictures per second, the game at the right speed", abs(new - 30) < 2 and right, (new, right))
+        stop(d)
+        proc.wait(40)
+        got = {f.name: f for f in (pack / "dumps").rglob("*.png")}
+        same = [n for n in got if n in files and got[n].read_bytes() == files[n].read_bytes()]
+        expect("the game's own textures are still the ones collected", len(same) > 0.8 * len(files), (len(got), len(same), len(files)))
+        proc, d = start(keep=True)
+        open_settings(d, 1)
+        row(d, 6); key(d, "Right", 12)
+        expect("the row turns it off again", pcs(d)["value"] == "OFF" and pcs(d)["restart"] == 1 and not on(), pcs(d))
+        again()
+        d.wait(60)
+        expect("and the player's Smooth Motion is back", smooth(d)["mode"] == 1 and not d.c.call("hd_textures")["active"], smooth(d))
+    except (OSError, ValueError, KeyError, TimeoutError) as e:
+        expect("the AI Textures check runs to the end", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        try:
+            proc.wait(40)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def smooth_precise(expect):
     """Wobble Fix and perspective texturing draw between pixels, so the half-way picture has to as well:
     in a still room it is then the same as the game's own. Needs a game of its own, they apply at start."""
@@ -923,16 +1012,16 @@ def pacing(folder):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    LOAD = Load() if cmd in ("check", "smooth", "movie", "states", "wide", "vulkan", "fast", "launcher", "clone") else None
+    LOAD = Load() if cmd in ("check", "smooth", "movie", "states", "wide", "vulkan", "fast", "ai", "launcher", "clone") else None
     if cmd == "build":
         sys.exit(build())
     if cmd == "check":
         sys.exit(check())
     if cmd == "smooth":
         sys.exit(report(one(smooth_pictures) + one(smooth_precise)))
-    if cmd in ("movie", "states", "wide", "vulkan", "fast"):
+    if cmd in ("movie", "states", "wide", "vulkan", "fast", "ai"):
         sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen, "vulkan": vulkan,
-                             "fast": fast_monitor}[cmd])))
+                             "fast": fast_monitor, "ai": ai_textures}[cmd])))
     if cmd == "clone":
         import test_clone
         sys.exit(report(test_clone.check(sys.argv[2:] == ["keep"])))
