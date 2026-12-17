@@ -126,8 +126,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 ## Next step
 
 1. `ct2-aww.7`, open: the code is in, behind Present Thread. Off by default because with another game using up to 77% of the
-   graphics card it fell to 75-81 pictures at 100 and 144 Hz and lost half-way pictures, while the old way kept its 60. With
-   the card free it gave 100/120/144 and no odd picture (rooms, a chase, 16:9, Wobble Fix). The full check was
+   graphics card it fell to 75-81 pictures at 100 and 144 Hz and lost half-way pictures, while the old way kept its 60. At other
+   times (load not measured) it gave 100/120/144 and no odd picture (rooms, a chase, 16:9, Wobble Fix). The full check was
    53/60 under that load, so run it again with the card free, compare old and new under load (where are pictures lost:
    `render_thread`, `timed_skipped`), then decide the default: `present_thread = true` in game.toml and
    `PRESENT_THREAD TOGGLE(1, ...)` in `pcs_settings.cpp`, README and `PERFORMANCE.md`. Probes: `build/devtest/vk/` (`fast.py`, `soak.py`).
