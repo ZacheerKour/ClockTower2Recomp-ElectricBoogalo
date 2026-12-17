@@ -39,7 +39,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 | G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9`: look at the rest of the wide cases; Vulkan row |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
-| G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | CI never ran (nothing pushed) |
+| G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | read the first CI run of the pushed branch |
 
 ## Decisions by the owner
 
@@ -48,7 +48,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - 2026-12-16 (relayed by the session that plans the work): offer widescreen. The port must support all
   modern resolutions and monitor types, and old ones, with native or AI-assisted upscaling and
   modern shaders. Installing the Vulkan SDK is fine.
-- Waiting for an answer: pushing to GitHub.
+- 2026-12-16: the owner approved pushing `fix/input-and-settings` as it was, known bugs included. Ask again before
+  later pushes, a pull request or a merge to `main`.
 
 ## Testing
 
