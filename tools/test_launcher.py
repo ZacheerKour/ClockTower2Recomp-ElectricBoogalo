@@ -358,6 +358,9 @@ def check(toolchain):
     r = run_script(good, bare)
     expect("names a missing submodule before downloading", r[0] == 1 and "core" in r[1] and "--recurs" in r[1], r)
     (REPO / "psxrecomp/lib/core/x").write_text("")
+    system = Path(os.environ["SystemRoot"])
+    r = run_script(good, dict(bare, PATH="%s;%s" % (system / "System32", system / "System32/WindowsPowerShell/v1.0")))
+    expect("asks for Git before downloading", r[0] == 1 and "git-scm.com" in r[1] and not r[2], r)
 
     # Rebuilding
     run_script(good, env)

@@ -411,6 +411,9 @@ try {
         Write-Step "Checking your disc"
         $problem = Get-DiscProblem $discPath
         if ($problem) { throw $problem }
+        if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {       # title_build_data.py asks it for the commit
+            throw "The build needs Git for Windows, and Windows does not find it. GitHub Desktop's own copy is not enough.`nInstall it from https://git-scm.com/downloads/win, then start this again."
+        }
 
         $toolchain = Find-Toolchain
         Use-Toolchain $toolchain
