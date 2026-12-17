@@ -43,8 +43,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 |---|---|---|
 | G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. 100 and 144 on a monitor of that rate (`devtest.py fast`, the engine only told so), 73-79 on a completely full graphics card. Scripted input, RTX 4070 SUPER | a person looking at a fast monitor; later chapters |
 | G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; Vulkan stays off the menu, see Next step |
-| G3 Launcher | Partial: `devtest.py launcher` 47/47, with the disc's picture, card copies and the return after an error, which names the game's report | `Play.exe` on a second screen with another scale, never seen; one check of the disc's picture failed once in three runs |
-| G4 Playtest-ready | Partial: `docs/PLAYTEST.md` written; a clean clone with no tools but Git downloads the toolchain, builds, opens the launcher, and a controller reaches the first room at 30 steps a second with sound, and saves (`devtest.py clone`) | in that clone: picture, a changed key and button, the save loaded back: Next step 1 |
+| G3 Launcher | Partial: `devtest.py launcher` 47/47, with the disc's picture, card copies and the return after an error, which names the game's report | `Play.exe` on a second screen with another scale, never seen |
+| G4 Playtest-ready | Pass by script (`devtest.py clone` 16/16 at `aad727b`, 2026-12-17): a clean clone with no tools but Git builds, opens the launcher, and with a controller reaches the first room (true picture of the window, 30 steps a second, sound), changes a key and a button, saves, and loads the save back. `docs/PLAYTEST.md` is the tester's page | a person playing |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
 
 ## Decisions by the owner
@@ -69,9 +69,11 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Each line in `results.log` says how busy the processor and the graphics card were. `tools/gpu_load.py <percent>` makes a
   graphics load; `build/devtest/vk/ab.py <percent> <rounds> old,new60,new100` compares the ways under it (`BURN=12` adds processor load).
   Repeat by turns: on a full card one run says nothing (60, 59, 35 and 40 pictures from the same settings).
-- `devtest.py clone keep` (`tools/test_clone.py`) plays the players' build, which has no debug server: an `XInput1_4.dll`
-  of ours beside the game is a real controller to SDL, memory is read from outside, sound goes to a file. `keep` reuses
-  `%TEMP%/ct2-clean-clone` (5 minutes a run instead of 10; it has the commit it was cloned at). Without it the folder goes.
+- `devtest.py clone` (`tools/test_clone.py`, about 10 minutes) plays the players' build, which has no debug server: an
+  `XInput1_4.dll` of ours beside the game is a real controller to SDL and copies the picture just before the game shows it
+  (`SwapBuffers` in the game's import table), memory is read from outside, sound goes to a file. With `keep` the folder
+  `%TEMP%/ct2-clean-clone` stays and is used again (it has the commit it was cloned at); without it the folder goes.
+- `tools/textures.py` compares the texture filters and texture packs in the hall, in a 1856x1392 window at 8x.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
 - `devtest.py smooth`, `movie`, `states`, `wide`, `vulkan` and `fast` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
   Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
@@ -97,7 +99,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 - One working copy: this one. An older clone went to the Recycle Bin on 2026-12-16. Make
   clean-clone tests in a temporary folder and remove them afterwards.
-- Texture upscaling (`ct2-8b6`) waits until the bugs are fixed.
+- A save holds the game's state from the moment Alyssa came into the room, with that Play Time: the game keeps that copy itself
+  (at `0x8006f4a8`, the live one is at `0x800708c8`). Two saves 20 seconds apart are the same bytes. Not a bug of ours.
 - The Vulkan SDK is unpacked in `C:/VulkanSDK/1.4.363.0` (copy only); set `VULKAN_SDK` to it to build that
   renderer. Players' own builds do not have it.
 
@@ -135,6 +138,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Keys in play on the hidden desktop: no window there has the focus, and the game reads keys only with it. Single posted
   keys do reach our menus. Do not fake the focus: the game would then hold the owner's mouse.
 - `0x8006F344` as a 60 Hz clock: it goes up about 64 times a second. Pictures (`0x8006F350`) are exact.
+- Trying a texture pack after loading a save state: 0 of 834,349 draws used it, because the state does not say which textures
+  were loaded. Start with New Game: 83% in the hall. The Texture Filter choice Stable looks the same as Nearest in a still room.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
 - Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
@@ -147,16 +152,15 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 ## Next step
 
-1. `ct2-0jq`: finish `devtest.py clone` (10 of 15 on 2026-12-17, see `tools/test_clone.py`). Left: (a) a picture of the game's window;
-   the check fails on purpose until there is a true one (ideas: the runtime's `--capture-out`, or a glReadPixels in our
-   controller DLL); (b) the steps into Buttons and Keys do not arrive there: the pointer height 67 for PC Settings, or the waits
-   after it, are for the development build; (c) the load in the second start failed only because (b) had left Start where it
-   was. Then run it once without `keep`, on the last commit: the card copy needs that. Remove `%TEMP%/ct2-clean-clone`.
-2. `python tools/devtest.py check` was not run since `title_menu` and `gameplay` in `tools/devtest.py` changed (the game did not).
-3. `ct2-8b6`: textures. Known so far: the engine's `psx.enhancement.hd-textures` package works here (90 textures from two rooms,
-   most 60x60, 16 colours, names by content, so they can be collected while playing); the Texture Filter row already has xBR, which
-   hardly shows at 960x720. `build/devtest/tex/dump.py` and `cmp.py` collect and compare; `cmp.py` with a pack has not run yet.
-   Compare in a big window. An AI upscaler must be downloaded: ask the owner for that file first (name, source, size).
+1. `ct2-8b6`, textures: both routes are compared. Native: the Texture Filter row has xBR (and Off = Nearest): stair-steps on slanted
+   edges go, 60 pictures a second; it works only where a texel covers 2 or more window pixels, so it hardly shows at 960x720. Pack:
+   the engine's `psx.enhancement.hd-textures` package works here, 118-120 textures from the hall (most 60x60, 16 colours), 83% of what is
+   drawn there, 60 pictures a second with a pack enlarged 4 times with a plain filter. Left: the AI upscaler. **Waits for the
+   owner's yes** to download `realesrgan-ncnn-vulkan-20220424-windows.zip` (45,474,481 bytes, BSD-3, from the v0.2.5.0 release of
+   github.com/xinntao/Real-ESRGAN). Then: enlarge `build/devtest/textures/found`, compare with `tools/textures.py`, show the owner, and
+   only then build it in (collect while playing, enlarge on the player's PC, a PC Settings row with Off, nothing shipped).
+2. Nothing else is ready that does not need the owner or the engine's authors (`ct2-33k.8`, `ct2-dqg`, `ct2-pn3.2`).
+3. Questions for the owner: the download above; a push of this branch; a look at their fast monitor; a play test with `docs/PLAYTEST.md`.
 4. Tell the owner: their own settings.toml may still say
    `present_thread = false`: turn the row on (Performance page) and look at their 100 Hz monitor. `build/quick` is older.
 

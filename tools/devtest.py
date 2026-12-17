@@ -6,7 +6,7 @@ player's window, saves or settings.
   python tools/devtest.py check              run the regression checks, exit 1 on a failure
   python tools/devtest.py smooth             only the checks of 60 pictures per second in gameplay
   python tools/devtest.py launcher           check Play.exe and the first-run setup with a made-up disc
-  python tools/devtest.py clone [keep]       set up a clean clone as the README says and play it (about 20 minutes,
+  python tools/devtest.py clone [keep]       set up a clean clone as the README says and play it (about 10 minutes,
                                              downloads the toolchain); keep: leave it, or use the one left
   python tools/devtest.py play-exe           rebuild the tracked Play.exe from tools/bootstrap.cpp
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand

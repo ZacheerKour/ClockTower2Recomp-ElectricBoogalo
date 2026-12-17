@@ -6,7 +6,7 @@ without this PC's own tools, so the toolchain is downloaded (about 200 MB) and e
 Then it plays the players' build, which has no debug server: buttons go in through a stand-in for Windows'
 controller library (an Xbox controller to the launcher and the game), the game's memory is read from outside,
 pictures come from its window and sound from SDL's file driver. The windows are on the hidden desktop.
-Takes about 20 minutes. Needs Pillow and numpy. `devtest.py clone keep` leaves the folder, or uses the one left.
+Takes about 10 minutes. Needs Pillow and numpy. `devtest.py clone keep` leaves the folder, or uses the one left.
 
 Not covered: keys while playing (a window on that desktop never has the focus), loudspeakers, a second PC.
 """
