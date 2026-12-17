@@ -26,7 +26,8 @@ the default settings first. Each start keeps a recording of your buttons and of 
 - Is anything missing, black, in the wrong place, or visible through a wall?
 - Can you read every text in the time it is there?
 - Is the sound clean? Do voices fit the picture in movies and scenes?
-- Does each item, prompt and menu do what it says? Do saves come back where you left?
+- Does each item, prompt and menu do what it says? Do saves come back to the room you
+  saved in, with everything you had when you came into it?
 
 ## Known already
 
@@ -34,6 +35,8 @@ the default settings first. Each start keeps a recording of your buttons and of 
   Smooth Motion** off, or **Present Thread** off, takes that away.
 - With a Shader on, the game shows 60 pictures a second, whatever the monitor can do.
 - The pointer on the Game Over screen moves 30 times a second. Movies keep the disc's 30 pictures a second.
+- A save puts you back to the moment you came into the room, with the Play Time of that moment. The game keeps
+  it that way itself.
 - Widescreen shows more to the left and right in rooms; title pages and movies stay 4:3.
 - There is no HDR output.
 - The game's folder may only have English letters in its path. The disc can be anywhere.
