@@ -35,7 +35,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. `devtest.py check` 35/35, then `smooth` 10/10 with the pointer. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases and later chapters |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. `devtest.py check` 36/36 with the pointer. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases and later chapters |
 | G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9` widescreen (owner said yes), Vulkan row |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
@@ -116,25 +116,15 @@ a message. If the message does not appear, the key is not reaching the window.
 
 ## Next step
 
-1. `ct2-aww.3` (claimed): only chases and later chapters are left. A helper was looking for a way to
-   jump to later scenes; its report, script and save states are in `build/devtest/warp/` (`REPORT.md`).
-   Check what it says by running it, then `film.py explore 240 <seed> default <state.pst>` on each scene.
-2. `ct2-33k.9` (claimed), widescreen. Nothing is written yet; what the engine offers:
-   - Two ways. Native-wide (`ws_mode` 2, `[widescreen] native_wide`, default on) draws the picture on
-     a wider surface. The older way squashes X in the GTE and stretches the result: fewer pixels
-     across and more wobble, so prefer native-wide.
-   - A plugin asks for it with `psx_mod_set_fixed_display_aspect(w, h)` (1 to 99, from 4:3 up) or
-     `psx_mod_set_adaptive_display_aspect(0, 0)` (follows the window). The engine must know which
-     frames are gameplay: `[widescreen] gte_game_mode = true` or `psx_mod_set_world_scene_predicate`.
-     Movies and menus stay 4:3. Debug: `gpu_state` (`ws`), `ws_aspect 16 9`, `ws_nw`.
-   - The game draws 512x240, so 16:9 is 682 columns, 21:9 about 910, 32:9 1365. Several engine helpers
-     only work up to 384 columns (`ws_disp_w() <= 384` in `gpu.c`).
-   - `smooth.c`: its private target is 1024 columns, so 32:9 does not fit. Idea, not tried: draw X
-     scaled by 1024/width there and return that crop from `provide()`. Whether the presenter stretches
-     a crop is in `psxrecomp/runtime/src/presentation_gpu.inc` from line 425. It also has to widen the
-     clip areas and full-width fades the way `gpu.c` does.
-   - Then: what the game itself leaves out beyond 512 columns (`[widescreen.cull]`), the Pause Menu,
-     text windows and pointer, the Aspect row in both menus.
+1. `ct2-aww.3` (claimed): the helper's report checks out (`build/devtest/warp/REPORT.md`): its save states
+   for SH, SC, ST rooms 0 and 19 and SS load. Films of them were still running at this handoff; read
+   `build/devtest/film_a.log` and `film_b.log` (seeds 11 to 15). First 49 clips (SH, ST): the only odd one
+   is the game's own blinking "Now Saving Data" screen. No chase has been reached. Next idea: the SB house
+   after its scripted events, or the object table.
+2. `ct2-33k.9` (claimed), widescreen: researched and tried live, nothing built. Design, addresses and open
+   points: `docs/WIDESCREEN_RE.md`. It replaces the earlier advice to prefer native-wide. Build in the
+   order of its design list. Probes: `build/devtest/wide/` (`go.py` leaves a wide game running on port
+   4371, `rooms.py` compares save states at 4:3 and 21:9, `lst.py -20` prints the draw list).
 3. Pointer inside the Pause Menu: not looked at whether it moves 60 times per second.
 4. `ct2-aww.4` (Vulkan), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
    bead on shaders and monitor types.
