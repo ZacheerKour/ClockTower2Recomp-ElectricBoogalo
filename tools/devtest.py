@@ -10,8 +10,8 @@ player's window, saves or settings.
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
                                              the first time, then from a save state), with its frame rate
-  python tools/devtest.py movie | states | wide   only the check of the opening movie, of input after a save
-                                             state, or of widescreen (needs Pillow, also in check)
+  python tools/devtest.py movie | states | wide | vulkan   only the check of the opening movie, of input after a save
+                                             state, of widescreen or of Vulkan (the last two need Pillow)
   python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -485,6 +485,7 @@ def check():
     renderer_rows(expect)
     smooth_pictures(expect)
     smooth_precise(expect)
+    vulkan(expect)
     opening_movie(expect)
     state_input(expect)
     widescreen(expect)
@@ -585,6 +586,45 @@ def smooth_pictures(expect):
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def vulkan(expect):
+    """60 pictures per second on Vulkan, which game.toml does not offer: the engine's counters, as its window cannot be read."""
+    stage()
+    (GAME / "settings.toml").write_text('settings_format = 2\n[video]\nrenderer = "vulkan"\n', encoding="utf-8")
+    toml = GAME / "game.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace("[video]\n", "[video]\noffer_vulkan = true\n", 1), encoding="utf-8")
+    proc, d = start(keep=True)
+    try:
+        if d.c.call("video_info")["backend"] != "vulkan":
+            print("SKIP Vulkan: not in this build (it needs the Vulkan SDK)")
+            return
+        gameplay(d)
+        walk(d, 110, 130)
+        d.wait(40)
+        old, made, at, begun = smooth(d), u32(d, PICTURES), d.frame(), time.time()
+        d.wait(240)
+        new, made, ticks, took = smooth(d), u32(d, PICTURES) - made, d.frame() - at, time.time() - begun
+        half = new["shown"] - old["shown"]
+        expect("Vulkan shows a half-way picture for each of the game's, at the right speed",
+               abs(half - made) <= 3 and abs(made * 2 - ticks) < 0.05 * ticks and 58 < ticks / took < 62, (half, made, ticks, took))
+        gameplay(d)
+        d.press("start", frames=4)
+        d.c.call("video_set", internal_resolution=1, supersample=1000)
+        d.wait(60)
+        from PIL import Image
+        off = []
+        for _ in range(16):                             # it is drawn in the place of one buffer, then the other
+            own = Image.open(d.shot(str(SHOTS / "vulkan.png"))).convert("RGB")     # each time, as the menu itself changes a little
+            for y in (0, 240):
+                r = d.c.call("presentation_peek", x=0, y=y, w=own.width, h=own.height)
+                half = Image.frombytes("RGBA", own.size, bytes.fromhex(r["rgba"])).convert("RGB")
+                off.append(sum(abs(a - b) > 16 for a, b in zip(half.tobytes(), own.tobytes())))
+            d.wait(3)
+        expect("and in the still Pause Menu it is the game's own picture", min(off) < 50, off)
+    finally:
+        stop(d)
+        proc.wait(15)
 
 
 def widescreen(expect):
@@ -821,8 +861,8 @@ if __name__ == "__main__":
         sys.exit(check())
     if cmd == "smooth":
         sys.exit(report(one(smooth_pictures) + one(smooth_precise)))
-    if cmd in ("movie", "states", "wide"):
-        sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen}[cmd])))
+    if cmd in ("movie", "states", "wide", "vulkan"):
+        sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen, "vulkan": vulkan}[cmd])))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":
