@@ -28,6 +28,8 @@
 
 /* psxrecomp/runtime/src/gte.cpp; no header has it */
 extern int gte_precision_load_word(uint32_t addr, uint32_t packed, int32_t *x16, int32_t *y16, uint16_t *z);
+extern void gte_ws_set_suppress(int on);        /* no squeeze for points at least this far away */
+extern void gte_ws_set_far_threshold(int z);
 
 /* Main executable */
 #define GS_SORT_UNIT 0x80023CCCu  /* GsSortUnit(unit, ot, scratch) */
@@ -49,6 +51,11 @@ extern int gte_precision_load_word(uint32_t addr, uint32_t packed, int32_t *x16,
 #define POINTER      0x800B7A5Cu  /* s16 x, y */
 #define POINTER_PAST 0x800D7AF8u  /* its last 32 positions, s16 x, y: the fading trail is drawn from them */
 #define POINTER_NEXT 0x800B663Cu  /* u16: which of the 32 is written next */
+#define POINTER_MOVE 0x800A1FD0u
+#define POINTER_MIN  0x800B7890u  /* s16 x, y: where the pointer may go; menus set their own */
+#define POINTER_MAX  0x800B7888u
+#define FULL_MIN_X   (-256)       /* the whole 4:3 picture */
+#define FULL_MAX_X   248
 
 static const uint32_t k_rtps_sites[] = {
 #include "gte_rtps_sites.inc"
@@ -898,6 +905,84 @@ static void on_frame_begin(struct CPUState *cpu, uint32_t address) {
     s_squeeze_den = ws.active ? ws.xden : 1;
 }
 
+static int outside_gameplay(void) { return psx_mod_read_word(FRAME_END) != FRAME_END_WORD; }
+
+/* ---- the pointer in a wide picture ------------------------------------------- */
+
+/* The game keeps the pointer and all flat pieces in units of the 4:3 picture, so a wide one just has more
+ * of them at the sides. What it compares with the pointer has to be in those units too: these functions
+ * project places of the room for that, and run without the squeeze. */
+static int unsqueezed(struct CPUState *cpu) {
+    gte_ws_set_suppress(1);
+    func_override_call_original(cpu);
+    gte_ws_set_suppress(0);
+    return 1;
+}
+
+static int pointer_move(struct CPUState *cpu) {
+    const uint32_t least = psx_mod_read_word(POINTER_MIN), most = psx_mod_read_word(POINTER_MAX);
+    if (!wide() || (int16_t)least != FULL_MIN_X || (int16_t)most != FULL_MAX_X) return 0;
+    const int more = 256 * s_squeeze_den / s_squeeze_num - 256;
+    psx_mod_write_word(POINTER_MIN, (least & 0xFFFF0000u) | ((uint32_t)(FULL_MIN_X - more) & 0xFFFF));
+    psx_mod_write_word(POINTER_MAX, (most & 0xFFFF0000u) | (uint32_t)(FULL_MAX_X + more));
+    func_override_call_original(cpu);
+    psx_mod_write_word(POINTER_MIN, least);
+    psx_mod_write_word(POINTER_MAX, most);
+    return 1;
+}
+
+/* Glows and puffs of the scene: a projected place with a size round it that the GTE never saw. */
+static int effect_corners(struct CPUState *cpu) {
+    if (!wide()) return 0;
+    const uint32_t corners = cpu->gpr[4];
+    func_override_call_original(cpu);
+    for (uint32_t at = corners; at < corners + 16; at += 8) {
+        const uint32_t a = psx_mod_read_word(at), b = psx_mod_read_word(at + 4);
+        const int middle = ((int16_t)a + (int16_t)b) / 2, half = flat_x(((int16_t)b - (int16_t)a) / 2);
+        psx_mod_write_word(at, (a & 0xFFFF0000u) | ((uint32_t)(middle - half) & 0xFFFF));
+        psx_mod_write_word(at + 4, (b & 0xFFFF0000u) | ((uint32_t)(middle + half) & 0xFFFF));
+    }
+    return 1;
+}
+
+static int effect_size(struct CPUState *cpu) {
+    if (!wide()) return 0;
+    const uint32_t size = cpu->gpr[4];
+    func_override_call_original(cpu);
+    const uint32_t wh = psx_mod_read_word(size);
+    psx_mod_write_word(size, (wh & 0xFFFF0000u) | ((uint32_t)flat_x((int16_t)wh) & 0xFFFF));
+    return 1;
+}
+
+/* More of them give the quad itself a fixed size. GsSortPoly(quad, ot, priority), called from these places: */
+static int effect_quad(struct CPUState *cpu) {
+    static const uint32_t back_at[] = {
+        0x800A7988, 0x800A7BF4, 0x800A8080, 0x800A8290, 0x800A88D8, 0x800A89B8, 0x800A8A6C, 0x800A8B20,
+        0x800A8BD0, 0x800A8F44, 0x800AA2EC, 0x800AA548, 0x800AA784, 0x800AB69C,
+    };
+    for (unsigned i = 0; wide() && i < sizeof back_at / sizeof *back_at; i++) {
+        if ((cpu->gpr[31] | 0x80000000u) != back_at[i] || outside_gameplay()) continue;
+        const int place = (int16_t)cpu->gte_data[14];       /* the last projected point */
+        for (uint32_t at = cpu->gpr[4] + 8; at < cpu->gpr[4] + 40; at += 8) {
+            const uint32_t xy = psx_mod_read_word(at);
+            psx_mod_write_word(at, (xy & 0xFFFF0000u) | ((uint32_t)(place + flat_x((int16_t)xy - place)) & 0xFFFF));
+        }
+    }
+    return 0;
+}
+
+/* In the in-game module, but for the last; the words are how each begins. */
+static const struct { uint32_t address; PSXModFunctionOverrideFn run; uint32_t words[4]; } k_wide[] = {
+    {0x8008361Cu, unsqueezed, {0x27BDFF78, 0xAFB50074, 0x0080A821, 0xAFBF0080}},    /* a room's areas and points to click */
+    {0x8008B224u, unsqueezed, {0x27BDFFA0, 0xAFB40050, 0x0080A021, 0xAFB60058}},    /* five areas round a person */
+    {0x800A0A88u, unsqueezed, {0x27BDFFB8, 0xAFB30034, 0x00A09821, 0xAFB40038}},    /* an item flies from Alyssa, */
+    {0x800A0C70u, unsqueezed, {0x27BDFF68, 0xAFBF0094, 0xAFBE0090, 0xAFB7008C}},    /* or to her, as a flat piece */
+    {POINTER_MOVE, pointer_move, {0x27BDFFE0, 0xAFB10014, 0x00808821, 0xAFBF0018}},
+    {0x800A4B8Cu, effect_corners, {0x27BDFF48, 0xAFB200A8, 0x00809021, 0xAFBF00B0}},
+    {0x800A4D44u, effect_size, {0x27BDFF48, 0xAFB300AC, 0x00809821, 0xAFBF00B0}},
+    {0x80021CDCu, effect_quad, {0x27BDFFE8, 0x00804021, 0x3C098007, 0x8D29F110}},
+};
+
 /* ---- plugin ------------------------------------------------------------------ */
 
 static void forget(void) {
@@ -912,10 +997,9 @@ void ct2_smooth_enable(int on) {
     forget();
 }
 
-static int outside_gameplay(void) { return psx_mod_read_word(FRAME_END) != FRAME_END_WORD; }
-
 static void activate(void) {
     gpu_ws_set_native_scene_predicate(outside_gameplay);
+    gte_ws_set_far_threshold(0);
     forget();
     psx_presentation_gpu_set_provider(provide, NULL);
 }
@@ -953,5 +1037,7 @@ PSX_MOD_CONSTRUCTOR(ct2_register_smooth) {
         (void)psx_mod_register_instruction_plugin(PLUGIN, k_rtps_sites[i], RTPS, on_rtps);
     for (unsigned i = 0; i < sizeof k_rtpt_sites / sizeof *k_rtpt_sites; i++)
         (void)psx_mod_register_instruction_plugin(PLUGIN, k_rtpt_sites[i], RTPT, on_rtpt);
+    for (unsigned i = 0; i < sizeof k_wide / sizeof *k_wide; i++)
+        (void)psx_mod_register_function_override(PLUGIN, k_wide[i].address, k_wide[i].run, k_wide[i].words, 4, FO_CREDIT_SELF);
     (void)psx_mod_register_command("smooth", cmd_smooth);
 }
