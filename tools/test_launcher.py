@@ -208,6 +208,8 @@ GAME_STUB = r'''
 int main(int argc, char **argv) {       /* "plays" for a second, then ends with the code it was given */
     CloseHandle(CreateFileA("played.txt", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0));
     Sleep(1000);
+    if (atoi(argv[argc - 1]) == 3)
+        CloseHandle(CreateFileA("psx_last_run_report.json", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0));
     return atoi(argv[argc - 1]);
 }
 '''
@@ -236,9 +238,9 @@ def own_launcher(exe, toolchain, env, expect):
     card, copies = home / "saves/card1.mcd", lambda: sorted((home / "saves/backup").glob("*/card1.mcd"))
     started = []
 
-    def launcher(*args):
+    def launcher(*args, stdout=None):
         (home / "played.txt").unlink(missing_ok=True)
-        started.append(hidden_desktop.Process([home / "ClockTower2.exe", "--no-default-search", *args], home, env))
+        started.append(hidden_desktop.Process([home / "ClockTower2.exe", "--no-default-search", *args], home, env, stdout))
         return started[-1]
 
     def shown():
@@ -252,12 +254,18 @@ def own_launcher(exe, toolchain, env, expect):
         expect("the launcher starts the game and hides", ran and wait_for(lambda: not shown(), 0.9) and p.poll() is None)
         expect("and closes when the game ends well", exits(p) and p.poll() == 0, p.poll())
         expect("the memory card is copied before the start", [c.read_bytes() for c in copies()] == [b"one"], copies())
-        p = launcher(*play, "3")
-        ran = wait_for((home / "played.txt").exists)
-        back = wait_for(lambda: not shown(), 0.9) and wait_for(shown, 5)
-        expect("after an error in the game the launcher comes back", ran and back and p.poll() is None, (ran, back))
+        for code, named in (3, True), (4, False):               # the made-up game writes a report only with 3
+            with open(home / "said.txt", "wb") as out:
+                p = launcher(*play, str(code), stdout=out)
+            ran = wait_for((home / "played.txt").exists)
+            back = wait_for(lambda: not shown(), 0.9) and wait_for(shown, 5)
+            expect("after error %d in the game the launcher comes back" % code, ran and back and p.poll() is None, (ran, back))
+            wait_for(lambda: b"stopped" in (home / "said.txt").read_bytes(), 3)
+            said = (home / "said.txt").read_text(errors="replace")
+            expect("its message %s" % ("names the report" if named else "does not name an old report"),
+                   "0x%08X" % code in said and ("psx_last_run_report.json" in said) == named, said)
+            p.kill()
         expect("an unchanged card is not copied again", len(copies()) == 1, copies())
-        p.kill()
         for i in range(12):
             (home / "saves/backup" / ("2001-01-%02d" % i)).mkdir()
         card.write_bytes(b"two")

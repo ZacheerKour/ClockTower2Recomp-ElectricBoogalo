@@ -30,6 +30,7 @@
 namespace ct2 {
 namespace {
 
+constexpr const char* kReport = "psx_last_run_report.json";      // the toolkit writes it where the game runs
 constexpr float kW = 640.f, kH = 480.f;        // layout units (4:3, like the game)
 
 // Colours measured from the game's own menus.
@@ -147,7 +148,7 @@ private:
     float X(float x) const { return ox_ + x * s_; }
     float Y(float y) const { return oy_ + y * s_; }
     float P(float px) const { return px * s_; }
-    void say(const std::string& msg, double secs = 6.0);
+    void say(const std::string& msg, double secs = 6.0, const std::string& detail = "");
     void hit(int row, float x, float y, float w, float h);
 
     Options opt_;
@@ -183,7 +184,7 @@ private:
     std::function<void()> after_fade_;
     bool quit_ = false;
 
-    std::string msg_;
+    std::string msg_, msg_detail_;
     double msg_until_ = 0;
 
     // file dialog results arrive on another thread
@@ -377,6 +378,8 @@ void App::launch(const fs::path& disc) {
         const std::string wd = exe_dir_.u8string();
         SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, wd.c_str());
         back_up_cards();
+        std::error_code gone;
+        fs::remove(exe_dir_ / kReport, gone);     // the game writes a new one when it ends
         game_ = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         if (!game_) {
@@ -434,13 +437,16 @@ void App::watch_game() {
     fade_to_ = 0.0;
     char text[96];
     std::snprintf(text, sizeof text, "The game stopped with an error (0x%08X)", unsigned(code));
-    say(text, 3600.0);
+    std::error_code ec;
+    say(text, 3600.0, fs::exists(exe_dir_ / kReport, ec) ? std::string("Report: ") + kReport + ", next to this launcher" : "");
+    SDL_Log("%s. %s", msg_.c_str(), msg_detail_.c_str());
 }
 
 // ---------------------------------------------------------------- input
 
-void App::say(const std::string& msg, double secs) {
+void App::say(const std::string& msg, double secs, const std::string& detail) {
     msg_ = msg;
+    msg_detail_ = detail;
     msg_until_ = SDL_GetTicks() / 1000.0 + secs;
 }
 
@@ -813,7 +819,7 @@ void App::draw_status_box(float y) {
     const DiscInfo* d = chosen();
     if (!msg_.empty() && now < msg_until_) {
         l1 = msg_;
-        l2 = d ? d->path.filename().u8string() : "";
+        l2 = !msg_detail_.empty() ? msg_detail_ : d ? d->path.filename().u8string() : "";
         c1 = kCyan;
     } else if (d) {
         switch (d->verdict) {
