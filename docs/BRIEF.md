@@ -56,6 +56,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   modern shaders. Installing the Vulkan SDK is fine.
 - 2026-12-16: the owner approved pushing `fix/input-and-settings` as it was, known bugs included. Ask again before
   later pushes, a pull request or a merge to `main`.
+- 2026-12-17 (relayed): no new launcher screenshots in the public repo, because they show a picture from the game. Do not ask again.
 
 ## Testing
 
@@ -156,7 +157,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
    most 60x60, 16 colours, names by content, so they can be collected while playing); the Texture Filter row already has xBR, which
    hardly shows at 960x720. `build/devtest/tex/dump.py` and `cmp.py` collect and compare; `cmp.py` with a pack has not run yet.
    Compare in a big window. An AI upscaler must be downloaded: ask the owner for that file first (name, source, size).
-4. Ask the owner: new launcher pictures for `docs/screenshots` (they show game art)? Their own settings.toml may still say
+4. Tell the owner: their own settings.toml may still say
    `present_thread = false`: turn the row on (Performance page) and look at their 100 Hz monitor. `build/quick` is older.
 
 Vulkan is measured (60 pictures, `devtest.py vulkan`) and stays off the menu: no Shader, no Render Thread, no more than

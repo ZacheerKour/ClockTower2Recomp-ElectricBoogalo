@@ -16,7 +16,7 @@ The game picture in them comes from the tester's own copy of the game.
 
 ## Launcher
 
-The launcher draws everything itself with open-licence fonts; no game art is in it.
+These are from before the launcher showed a picture from your own disc, so there is no game art in them.
 The discs in these shots are test copies in a scratch folder.
 
 | Screenshot | What it shows |
