@@ -10,7 +10,8 @@ player's window, saves or settings.
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
                                              the first time, then from a save state), with its frame rate
-  python tools/devtest.py movie | states     only the check of the opening movie, or of input after a save state
+  python tools/devtest.py movie | states | wide   only the check of the opening movie, of input after a save
+                                             state, or of widescreen
   python tools/devtest.py dump               copy the running game's RAM to build/devtest/ram.bin for exe_dis.py
   python tools/devtest.py pacing <session>   ticks and presented pictures per second from a
                                              recorded saves/diagnostics/session-* folder
@@ -370,11 +371,11 @@ def check():
         expect("the game's fonts can draw every label", fonts["ok"], fonts)
 
         row(d, 0); key(d, "Return", 12)                       # Display
-        for r in (5, 6, 7):                                   # Smoothing, TV Look, Scanlines
+        for r in (6, 7, 8):                                   # Smoothing, TV Look, Scanlines
             row(d, r); key(d, "Right")
         d.wait(20)
         expect("Display changes are saved", "crt_filter" in saved() and "antialiasing" in saved(), saved())
-        row(d, 9); key(d, "Return"); key(d, "Return", 28)     # Defaults, confirm
+        row(d, 10); key(d, "Return"); key(d, "Return", 28)    # Defaults, confirm
         expect("Display defaults are saved", "crt_filter" not in saved() and "antialiasing" not in saved(), saved())
         key(d, "Escape", 12)
         row(d, 2); key(d, "Return", 12)                       # Performance
@@ -405,6 +406,7 @@ def check():
     smooth_precise(expect)
     opening_movie(expect)
     state_input(expect)
+    widescreen(expect)
     if os.name == "nt":
         screen_modes(expect, saved)
     return report(results)
@@ -473,6 +475,68 @@ def smooth_pictures(expect):
             proc.wait(15)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def widescreen(expect):
+    """The Aspect row, kept for the next start; in a wide room the click areas and the redraw stay the game's own."""
+    def areas():
+        scene = u32(d, 0x800D9A0C)
+        head = u32(d, scene)
+        return d.read("0x%08x" % u32(d, scene + 28), 12 * u16(d, head + 12)), d.read("0x%08x" % u32(d, scene + 16), 4 * u16(d, head + 10))
+
+    def edge(way):
+        d.hold(way)
+        d.wait(250)
+        d.release()
+        return struct.unpack("<h", d.read("0x%08x" % GAME_POINTER, 2))[0]
+
+    proc, d = start()
+    try:
+        gameplay(d)
+        narrow, ends = areas(), (edge("left"), edge("right"))
+        expect("at 4:3 the pointer keeps the game's own limits", ends == (-256, 248), ends)
+        stop(d)
+        proc.wait(15)
+        proc, d = start()
+        title_menu(d)
+        move(d, 256, 120)
+        click(d)                                              # Options
+        for what in ("move", "left"):
+            d.c.call("mod_cmd", name="pcs_mouse", args="256 164 " + what)
+            d.wait(4)
+        d.wait(40)
+        row(d, 0); key(d, "Return", 12)                       # Display
+        row(d, 3); key(d, "Right", 20)                        # Aspect: 16:9
+        d.shot(str(SHOTS / "display.png"))
+        info = d.c.call("video_info")
+        expect("the Aspect row makes the window wide at once", info["window_w"] * 9 == info["window_h"] * 16, info)
+    except (OSError, ValueError, KeyError, TimeoutError) as e:
+        expect("the Aspect row can be reached", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        proc.wait(15)
+    proc, d = start(keep=True)
+    try:
+        info = d.c.call("video_info")
+        expect("and the next start is wide too", info["window_w"] * 9 == info["window_h"] * 16, info)
+        gameplay(d)
+        d.wait(30)
+        expect("in a wide room the places to click are the same", areas() == narrow)
+        ends = edge("left"), edge("right")
+        expect("the pointer reaches both edges of it", ends == (-341, 333), ends)
+        d.shot(str(SHOTS / "wide.png"))
+        smooth(d, "mode 2")
+        d.c.call("video_set", internal_resolution=1, supersample=1000)
+        d.wait(60)
+        smooth(d, "compare")
+        d.wait(20)
+        s = smooth(d)
+        expect("and the redrawn wide room is the game's own", 0 <= s["compare"] < 5 and s["compare_seen"] > 20000, s)
+    except (OSError, ValueError, KeyError, TimeoutError) as e:
+        expect("the widescreen checks run to the end", False, (e, proc.poll()))
+    finally:
+        stop(d)
+        proc.wait(15)
 
 
 def smooth_precise(expect):
@@ -627,8 +691,8 @@ if __name__ == "__main__":
         sys.exit(check())
     if cmd == "smooth":
         sys.exit(report(one(smooth_pictures) + one(smooth_precise)))
-    if cmd in ("movie", "states"):
-        sys.exit(report(one(opening_movie if cmd == "movie" else state_input)))
+    if cmd in ("movie", "states", "wide"):
+        sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen}[cmd])))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":

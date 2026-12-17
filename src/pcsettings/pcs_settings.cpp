@@ -39,6 +39,7 @@
 extern "C" void psx_video_set_scanlines(int on, float strength);  // main.cpp
 extern "C" int  psx_video_get_scanlines(float* strength);         // main.cpp
 extern "C" int  psx_debug_window_size(int w, int h);              // main.cpp; drains render thread first
+extern "C" int  psx_debug_display_aspect(int num, int den, int adaptive);   // main.cpp; every renderer, at once
 
 namespace {
 
@@ -82,8 +83,14 @@ const char* const kOffOnCaps[] = {"OFF", "ON"};
 const char* const kOffOnText[] = {"Off", "On"};
 const char* const kScreenCaps[] = {"WINDOW", "BORDERLESS", "FULLSCREEN"};
 const char* const kScreenText[] = {"Window", "Borderless", "Fullscreen"};
-const char* const kScaleCaps[] = {"1X", "2X", "3X", "4X"};
-const char* const kScaleText[] = {"1x", "2x", "3x", "4x"};
+/* The width, in steps of 320; the aspect gives the height. */
+const char* const kScaleCaps[] = {"1X", "2X", "3X", "4X", "5X", "6X", "7X", "8X"};
+const char* const kScaleText[] = {"1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
+const char* const kAspectCaps[] = {"4:3", "16:9", "21:9", "32:9", "FIT WINDOW"};
+const char* const kAspectText[] = {"4:3 (Original)", "16:9", "21:9", "32:9", "Fit Window"};
+const char* const kAspectIds[] = {"4:3", "16:9", "21:9", "32:9", "fit"};
+const struct { int num, den; } kAspects[] = {{4, 3}, {16, 9}, {21, 9}, {32, 9}, {16, 9}};   /* fit: the first window */
+const int kAspectFit = 4;
 const char* const kVsyncCaps[] = {"OFF", "ON", "ADAPTIVE"};
 const char* const kVsyncText[] = {"Off", "On", "Adaptive"};
 const int kVsyncValues[] = {0, 1, -1};
@@ -132,6 +139,7 @@ struct Spec {
 const Spec kSpecs[PCS_S_COUNT] = {
     /* SCREEN_MODE */       CHOICE(kScreenCaps, kScreenText, 0, 0, nullptr),
     /* WINDOW_SIZE */       CHOICE(kScaleCaps, kScaleText, 3, 0, nullptr),
+    /* ASPECT */            CHOICE(kAspectCaps, kAspectText, 0, 0, nullptr),   /* mods/state.toml, option of ct2.smooth */
     /* VSYNC */             CHOICE(kVsyncCaps, kVsyncText, 1, 0, nullptr),
     /* SMOOTHING */         TOGGLE(1, 1, "video.antialiasing"),
     /* CRT */               CHOICE(kCrtCaps, kCrtText, 0, 1, "video.crt_filter"),
@@ -176,6 +184,7 @@ bool g_vulkan = false;
 PsxHostVideoSettings g_video{};
 bool g_video_dirty = false;
 int g_window_scale_post = 0;
+bool g_aspect_post = false;
 bool g_aa_post = false, g_dither_post = false, g_launcher_post = false;
 bool g_scanlines_post = false, g_bindings_reload = false;
 
@@ -213,7 +222,7 @@ int window_size_now() {
     SDL_Window* win = game_window();
     int w = 0, h = 0;
     if (!win || !SDL_GetWindowSize(win, &w, &h) || w <= 0) return -1;
-    return std::clamp((w + 160) / 320, 1, 4) - 1;
+    return std::clamp((w + 160) / 320, 1, 8) - 1;
 }
 
 /* Largest Window Size choice whose window, frame included, fits the usable
@@ -227,8 +236,9 @@ int window_size_max() {
     int top = 0, left = 0, bottom = 0, right = 0;
     if (win) (void)SDL_GetWindowBordersSize(win, &top, &left, &bottom, &right);
     int best = 0;
-    for (int scale = 2; scale <= 4; ++scale)
-        if (scale * 320 + left + right <= r.w && scale * 240 + top + bottom <= r.h) best = scale - 1;
+    const auto a = kAspects[g_value[PCS_S_ASPECT]];
+    for (int scale = 2; scale <= 8; ++scale)
+        if (scale * 320 + left + right <= r.w && scale * 320 * a.den / a.num + top + bottom <= r.h) best = scale - 1;
     return best;
 }
 
@@ -245,6 +255,13 @@ int video_resolution_index(int ir) {
     return -1;
 }
 
+/* Not called "aspect" there: the engine acts on an option of that name itself, and differently. */
+int saved_aspect() {
+    char id[16] = "";
+    (void)psx_mod_option_value("ct2.smooth", "smooth", "shape", id, sizeof id);
+    return index_of(kAspectIds, 5, id, 0);
+}
+
 /* The value a setting has in a settings.toml (or the baseline when unset). */
 int read_saved(int id, const UserSettings& s) {
     const Spec& sp = kSpecs[id];
@@ -252,7 +269,8 @@ int read_saved(int id, const UserSettings& s) {
     switch (id) {
     case PCS_S_SCREEN_MODE: return s.has_fullscreen ? std::clamp(s.fullscreen, 0, 2) : sp.def;
     case PCS_S_WINDOW_SIZE:
-        return s.has_window_width ? std::clamp((s.window_width + 160) / 320, 1, 4) - 1 : sp.def;
+        return s.has_window_width ? std::clamp((s.window_width + 160) / 320, 1, 8) - 1 : sp.def;
+    case PCS_S_ASPECT: return saved_aspect();
     case PCS_S_VSYNC:
         if (!s.has_vsync) return sp.def;
         for (int i = 0; i < 3; ++i) if (kVsyncValues[i] == s.vsync) return i;
@@ -319,6 +337,10 @@ void write_saved(int id, int value, UserSettings& s) {
     case PCS_S_WINDOW_SIZE:
         s.has_window_width = !reset;
         s.window_width = (reset ? spec_default(id) + 1 : value + 1) * 320;
+        return;
+    case PCS_S_ASPECT:
+        (void)psx_mod_feature_set_option("ct2.smooth", "smooth", "shape", kAspectIds[reset ? 0 : value]);
+        (void)psx_mod_save_selection();
         return;
     case PCS_S_VSYNC: s.has_vsync = !reset; s.vsync = kVsyncValues[reset ? sp.def : value]; return;
     case PCS_S_CRT: put(sp.key, kCrtIds[value < 0 ? 0 : value]); return;
@@ -625,6 +647,12 @@ static void refresh_live_values(void) {
         if (!kSpecs[i].restart) g_boot[i] = g_value[i];
 }
 
+void pcs_settings_start(void) {
+    const int aspect = saved_aspect();
+    (void)psx_mod_set_fixed_display_aspect(kAspects[aspect].num, kAspects[aspect].den);
+    if (aspect == kAspectFit) (void)psx_mod_set_adaptive_display_aspect(0, 0);
+}
+
 void pcs_settings_init(void) {
     if (g_inited) return;
     g_inited = true;
@@ -736,6 +764,7 @@ int pcs_setting_set(int id, int value) {
     case PCS_S_RENDER_THREAD: g_video.render_thread = value; g_video_dirty = true; break;
     case PCS_S_PRESENT_THREAD: g_video.present_thread = value; g_video_dirty = true; break;
     case PCS_S_WINDOW_SIZE: g_window_scale_post = value + 1; break;
+    case PCS_S_ASPECT: g_aspect_post = true; break;
     case PCS_S_SCANLINES: case PCS_S_SCANLINE_STRENGTH: g_scanlines_post = true; break;
     case PCS_S_ANTIALIAS: live = h != nullptr; g_aa_post = live; break;
     case PCS_S_DITHERING: live = h != nullptr; g_dither_post = live; break;
@@ -934,6 +963,19 @@ void pcs_settings_service(void) {
                                                      : psx_video_apply_live(&g_video);
         if (sync) rt_release();
         if (restart & PSX_VIDEO_RESTART_RESOLUTION) g_pending[PCS_S_RESOLUTION] = true;
+    }
+    if (g_aspect_post) {
+        g_aspect_post = false;
+        const int aspect = g_value[PCS_S_ASPECT];
+        const auto a = kAspects[aspect];
+        (void)psx_debug_display_aspect(a.num, a.den, 0);
+        if (aspect == kAspectFit) (void)psx_debug_display_aspect(0, 0, 1);
+        SDL_Window* win = game_window();
+        int w = 0, h = 0;
+        if (win && !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) && SDL_GetWindowSize(win, &w, &h)) {
+            w = std::min(w, (window_size_max() + 1) * 320);     /* the same width, if the new height fits the screen */
+            (void)psx_debug_window_size(w, w * a.den / a.num);
+        }
     }
     if (g_window_scale_post) {
         const int scale = g_window_scale_post;

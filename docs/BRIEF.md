@@ -35,8 +35,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. `devtest.py check` 36/36 with the pointer. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases and later chapters |
-| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9` widescreen (owner said yes), Vulkan row |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. `devtest.py check` 42/42. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases and later chapters |
+| G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9`: look at the rest of the wide cases; Vulkan row |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | CI never ran (nothing pushed) |
@@ -59,7 +59,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
-- `devtest.py smooth`, `movie` and `states` run one part of the check each. `tools/film.py` (numpy,
+- `devtest.py smooth`, `movie`, `states` and `wide` run one part of the check each. `tools/film.py` (numpy,
   Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
   any picture unlike both its neighbours; `options` compares render options in a still room. Output:
   `build/devtest/film/`. `PSX_DEBUG_PORT=4371` (or another) runs a second game beside the first.
@@ -116,13 +116,11 @@ a message. If the message does not appear, the key is not reaching the window.
 
 ## Next step
 
-1. `ct2-33k.9` (claimed), widescreen. Built: squash mode, 4:3 outside gameplay, flat pieces keep their shape in
-   both pictures. Left, in this order: the pointer (step 4 in `docs/WIDESCREEN_RE.md`, starts with finding
-   who writes the room areas), the Aspect row with its saved option (5), checks in `devtest.py` (6), then
-   looking at the title, a movie, loading and several rooms in a wide game. No player can turn it on yet.
-   The option must not be called `aspect`: the engine acts on that id itself (`mod_runtime.cpp`).
-   Probe: `PSX_DEBUG_PORT=4371 python build/devtest/wide/look.py NAME 16 9 hall sc ss [-c]` loads save states at that
-   shape and makes one sheet; without `-c` it also compares the redraw with the game's own picture.
+1. `ct2-33k.9` (claimed), widescreen. Built: picture, pointer and clicks, the Aspect Ratio row, `devtest.py wide`. Left: look
+   at the cases listed under step 6 in `docs/WIDESCREEN_RE.md` and fix what is wrong; add a check that the title and a movie
+   stay 4:3 and that 60 pictures per second hold at 16:9; then close it. 4:3 stays the default.
+   Probes in `build/devtest/wide/`: `look.py NAME 16 9 hall sc ss [-c]` (sheet of states), `pw.py hall ss sc` (areas,
+   pointer range and redraw at all four shapes), `cl.py` (mouse click in the new width), `jal.py ADDR` (callers).
 2. `ct2-aww.3` (claimed): films of seeds 11 to 15 are finished (173 clips; the one odd picture is the game's own
    blinking "Now Saving Data"). To explain: SC (seed 12) clips 5 and 24 ran at 18 and 24 pictures per 60 vblanks;
    a fade or load is a guess. No chase reached. Next idea: the SB house after its scripted events, or the

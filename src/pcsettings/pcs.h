@@ -38,7 +38,7 @@ void ct2_smooth_enable(int on);     /* src/smooth: 60 pictures per second in gam
  * ---------------------------------------------------------------------- */
 enum PcsSetting {
     /* Display */
-    PCS_S_SCREEN_MODE, PCS_S_WINDOW_SIZE, PCS_S_VSYNC, PCS_S_SMOOTHING,
+    PCS_S_SCREEN_MODE, PCS_S_WINDOW_SIZE, PCS_S_ASPECT, PCS_S_VSYNC, PCS_S_SMOOTHING,
     PCS_S_CRT, PCS_S_SCANLINES, PCS_S_SCANLINE_STRENGTH,
     /* Graphics */
     PCS_S_RESOLUTION, PCS_S_TEXTURE_FILTER, PCS_S_MOVIE_FILTER, PCS_S_DITHERING,
@@ -71,6 +71,7 @@ typedef struct PcsValueInfo {
 /* Result of pcs_setting_set. */
 enum { PCS_SET_REFUSED = 0, PCS_SET_LIVE = 1, PCS_SET_RESTART = 2 };
 
+void pcs_settings_start(void);                /* before the window opens: its shape */
 void pcs_settings_init(void);                 /* load boot values once */
 int  pcs_setting_info(int id, PcsValueInfo *out);
 int  pcs_setting_get(int id);

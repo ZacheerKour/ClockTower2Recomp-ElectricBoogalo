@@ -1,9 +1,7 @@
 # Widescreen: what was found, what is built, what is left
 
 Notes for `ct2-33k.9`. Addresses are guest (PS1) addresses, USA disc. "Measured" was seen in a
-running game, "read" is from the code only. **Built: steps 1 and 3. Not built: the pointer (4), the
-menu row (5) and the checks (6).** Until step 5 only the debug command
-`display_aspect num=16 den=9` turns it on; the game starts at 4:3.
+running game, "read" is from the code only. Built: steps 1 to 5, and the first checks of 6.
 
 ## Does the game have more to show? Yes, in most rooms (measured)
 
@@ -38,7 +36,7 @@ stretched to the chosen shape. Reasons:
      list is flat: subtitles (quads), pointer, score, window text (sprites), windows (rectangles), their
      borders (lines), the fade (a quad 512 wide). Measured in 9 save states, in the room and paused.
    - Flat-looking quads in the scene's own list are shadows and the purple glow round Alyssa in SS. Their
-     place comes from the GTE, so they are left alone. Not checked: whether the glow's width is squeezed.
+     place comes from the GTE, so they are left alone.
    - `tag_flat()` tells the engine (`gpu_ws_tag_screen_prim`, anchor 0 = the middle). The engine ignores
      tags on lines, so their packets are changed in RAM; the game makes new packets for every picture (the borders stayed put while paused).
      Pieces 512 or wider keep their width.
@@ -46,28 +44,24 @@ stretched to the chosen shape. Reasons:
      differ from the game's own picture in the hall, SC and SS, in the room and after Start.
    - Looked at 16:9 and 21:9 at 4x: letters, windows and pointer have their right shape. At 21:9 letters are
      a little uneven (4 or 5 wide). At 1x they lose columns at both shapes. 32:9 was not looked at.
-4. Pointer (`0x800B7A5C`, origin in the middle). Keep it in undistorted units, so at 16:9 it runs over
-   about -341 to 341: windows, the item bar and the drawing then need no change.
-   **As it is now, clicks in a wide game miss:** the pointer is drawn nearer the middle than the game tests it.
-   - Update `0x800A1FD0` clamps to min `0x800B7890` and max `0x800B7888` (s16 x, y). Full screen is
-     -256,-116 to 248,112; menus set their own. Wrap it and widen only the full-screen values.
-   - Room tests need the projected areas turned back (x and width divided by the squeeze):
-     - `0x80083B14(scene, pointer, mask)`: 12-byte areas (x, y, w, h first) at `[scene+28]`, count at
-       `[[scene]+12]`. The writer was not found. With no area they hold 32767.
-     - `0x80083CD8(scene, pointer, 1)`: nearest of the projected points (4 bytes each) at `[scene+16]`,
-       count at `[[scene]+10]`. Writer not found.
-     - `0x8008B224` projects the 8-byte areas that `0x8008B480` tests.
-   - What feeds these tests (read): the main loop calls `0x80083B14([0x800D9A0C], 0x800B7A5C, mask)` at
-     `0x800803DC` and gives the area it found, `[scene+28] + 12*i`, to `0x800A1FD0` at `0x8008047C`. So the stored
-     areas must be turned back, not only the copy a test sees: `0x800A1FD0` pulls a still pointer to
-     the middle of that area (`0x800A2468`). Only 3 calls of `0x80083B14` and 2 of `0x80083CD8` exist.
-   - Next: arm the debug server's `wtrace_arm lo= hi=` on `[scene+28]` and `[scene+16]` in the hall to find the writer,
-     and turn the values back right after it. For `0x8008B224` (5 areas at its first argument, 16 by 24
-     round a projected point): new x = (x + 8) / squeeze - 8, width stays 16.
-   - Wrap with `psx_mod_register_function_override` and `func_override_call_original`.
-5. Aspect row in both menus: 4:3, 16:9, 21:9, 32:9 and fit to window; saved as a package option like Smooth
-   Motion. Keep 4:3 the default until the owner says otherwise.
-6. Checks for `devtest.py`: at 16:9 a letter and the pointer keep their shape, a click on a door at the new
-   edge works, 60 pictures per second, menus and movies 4:3, and 4:3 unchanged.
+4. Built. The pointer (`0x800B7A5C`, origin in the middle) and all flat pieces stay in units of the 4:3 picture, so at
+   16:9 it runs over -341 to 333. Windows, the item bar and the drawing need no change. All in `smooth.c`, table `k_wide`:
+   - What the game compares with the pointer is projected without the squeeze (`gte_ws_set_suppress`, threshold 0):
+     `0x8008361C(scene)` writes all room areas `[scene+28]` and points `[scene+16]`; `0x8008B224` five areas round a
+     person; `0x800A0A88` and `0x800A0C70` the item that flies from Alyssa to the bar.
+     Measured: areas and points are byte for byte the same at 4:3, 16:9, 21:9 and 32:9 in the hall, SC and SS.
+   - `0x800A1FD0` moves the pointer and clamps it to min `0x800B7890`, max `0x800B7888` (s16 x, y). Only the full-screen
+     limits (-256 to 248, set once at `0x800A1E80`) are widened, for the call. Menus set their own.
+   - Effects with a size the GTE never saw are narrowed round their projected place: `0x800A4B8C` (corners),
+     `0x800A4D44` (size; the purple glow), and 14 calls of GsSortPoly `0x80021CDC`. Only the glow was seen in a picture;
+     the others are read only.
+   - Seen at 21:9: the mouse clicked at x 400 in SS and Alyssa walked there.
+5. Built. Display page, Aspect Ratio: 4:3 (default), 16:9, 21:9, 32:9, Fit Window. Option `shape` of `ct2.smooth` in
+   `mods/state.toml`; `pcs_settings_start` sets it before the window opens, `pcs_settings_service` changes it live.
+   A window keeps its width and gets the new height; Fit starts at 16:9 and follows the window. Window Size now goes to
+   8x (2560 wide), as far as the screen allows.
+6. `devtest.py wide` (part of `check`): pointer limits at 4:3, the row, the next start, areas, pointer range, redraw at 16:9.
+   Not looked at in a wide game: the title after the game, a movie, loading, the Pause Menu after the pointer was outside
+   4:3, 21:9, 32:9 and Fit from the menu, fullscreen, Software and Vulkan, the row in the Pause Menu.
 
 The main draw list starts at the table in `[0x800D9A3C]`; the window, text and fade lists follow it.

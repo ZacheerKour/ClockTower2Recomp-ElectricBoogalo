@@ -31,6 +31,7 @@ static const PcsRow kDisplay[] = {
     H("WINDOW", "Window"),
     V(PCS_S_SCREEN_MODE, "SCREEN", "Screen Mode"),
     V(PCS_S_WINDOW_SIZE, "WINDOW SIZE", "Window Size"),
+    V(PCS_S_ASPECT, "ASPECT", "Aspect Ratio"),
     V(PCS_S_VSYNC, "VSYNC", "VSync"),
     H("PICTURE", "Picture"),
     V(PCS_S_SMOOTHING, "SMOOTHING", "Smoothing"),

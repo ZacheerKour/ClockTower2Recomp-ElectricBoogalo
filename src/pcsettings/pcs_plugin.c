@@ -28,6 +28,7 @@ int pcs_title_options_open(void);
 static int s_settings_ready;
 
 static void pcs_activate(void) {
+    pcs_settings_start();
     pcs_input_init();
     pcs_title_activate();
     pcs_pause_activate();

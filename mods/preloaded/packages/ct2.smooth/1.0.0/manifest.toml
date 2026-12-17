@@ -25,6 +25,33 @@ label = "Show 60 pictures per second"
 type = "boolean"
 default = "true"
 
+[[option]]
+feature = "smooth"
+id = "shape"
+label = "Shape of the picture"
+type = "choice"
+default = "4:3"
+
+[[option.choice]]
+value = "4:3"
+label = "4:3"
+
+[[option.choice]]
+value = "16:9"
+label = "16:9"
+
+[[option.choice]]
+value = "21:9"
+label = "21:9"
+
+[[option.choice]]
+value = "32:9"
+label = "32:9"
+
+[[option.choice]]
+value = "fit"
+label = "Fit window"
+
 [[plugin]]
 feature = "smooth"
 id = "ct2.smooth"
