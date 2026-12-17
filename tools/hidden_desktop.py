@@ -40,6 +40,28 @@ def move_thread_there():
         raise ctypes.WinError(ctypes.get_last_error())
 
 
+def picture(window):
+    """What a window there shows, as a Pillow image."""
+    from PIL import Image
+    g, r, head = ctypes.WinDLL("gdi32"), wt.RECT(), (wt.DWORD * 10)()
+    for f in (u32.GetDC, g.CreateCompatibleDC, g.CreateCompatibleBitmap):
+        f.restype = ctypes.c_void_p
+    h = ctypes.c_void_p(window)
+    u32.GetClientRect(h, ctypes.byref(r))
+    screen = ctypes.c_void_p(u32.GetDC(h))
+    dc = ctypes.c_void_p(g.CreateCompatibleDC(screen))
+    bitmap = ctypes.c_void_p(g.CreateCompatibleBitmap(screen, r.right, r.bottom))
+    g.SelectObject(dc, bitmap)
+    data = ctypes.create_string_buffer(r.right * r.bottom * 4)
+    u32.PrintWindow(h, dc, 3)                                   # the client area; black for OpenGL windows, so for the game
+    head[0], head[1], head[2], head[3] = 40, r.right, 0x100000000 - r.bottom, 1 | 32 << 16
+    g.GetDIBits(dc, bitmap, 0, r.bottom, data, head, 0)
+    g.DeleteObject(bitmap)
+    g.DeleteDC(dc)
+    u32.ReleaseDC(h, screen)
+    return Image.frombuffer("RGBA", (r.right, r.bottom), data, "raw", "BGRA", 0, 1).convert("RGB")
+
+
 class Process:
     """The part of subprocess.Popen that the tests need."""
 

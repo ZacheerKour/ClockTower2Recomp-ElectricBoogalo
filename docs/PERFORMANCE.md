@@ -5,8 +5,8 @@ runs at 60 Hz (NTSC, 59.94 Hz), and the game draws gameplay and real-time cutsce
 every second tick. Smooth Motion draws the picture half-way between each two, with no
 added delay. Measured on an RTX 4070 SUPER (Windows, OpenGL, December 2026) by script, in
 the opening cutscenes and three rooms: 60 different pictures a second, 30 game steps, right
-speed. Camera cuts get no half-way picture. Not measured yet: chases, later chapters, other
-graphics cards. The "fps" column below counts console
+speed. Camera cuts get no half-way picture. Two chases were the same. Not measured yet: later
+chapters, other graphics cards. The "fps" column below counts console
 ticks, so 59.9 there means full speed, not 60 new pictures a second.
 
 The recompiled game code is
@@ -86,10 +86,8 @@ What this shows:
   itself. Even 1x at 4K manages only 22 fps. Every real GPU does this in a
   fraction of a millisecond, so it is not a limit of the port.
 
-## Not measured
+## Not measured in this table
 
-* A real GPU (NVIDIA, AMD, Intel, Apple), Windows and macOS.
-* High-refresh screens (120/144/240 Hz). The engine's frame pacer is driven by
-  the clock, not the screen's refresh, and divides high refresh rates down to
-  the game's 60 fps. This container's virtual screen is 60 Hz only.
+* A real GPU. One (RTX 4070 SUPER, Windows) is measured above; AMD, Intel and Apple are not.
+* High-refresh screens. See Present Thread above; a real one has not been looked at yet.
 * Exclusive fullscreen mode changes. The virtual screen cannot change mode.

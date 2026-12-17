@@ -6,6 +6,8 @@ player's window, saves or settings.
   python tools/devtest.py check              run the regression checks, exit 1 on a failure
   python tools/devtest.py smooth             only the checks of 60 pictures per second in gameplay
   python tools/devtest.py launcher           check Play.exe and the first-run setup with a made-up disc
+  python tools/devtest.py clone [keep]       set up a clean clone as the README says and play it (about 20 minutes,
+                                             downloads the toolchain); keep: leave it, or use the one left
   python tools/devtest.py play-exe           rebuild the tracked Play.exe from tools/bootstrap.cpp
   python tools/devtest.py start | stop       leave a hidden game running, to drive by hand
   python tools/devtest.py gameplay           the same, but in the first playable room (about 3 minutes
@@ -43,6 +45,7 @@ GAME, SHOTS = WORK / ("game" if PORT == "4370" else "game-" + PORT), WORK / "sho
 NAME = "Clock_Tower_II_-_The_Struggle_Within"
 PORT_TYPE = 0x8007314A      # the game's type of port 1: 0 pad, 1 PS1 Mouse
 POINTER = 0x8006F104        # title pointer: s16 x, y
+TITLE_TASKS = 0x80087728    # title module: 1 once the menu with New Game is up, see docs/OPTIONS_MENU_RE.md
 STATE = WORK / "gameplay.pst"       # save state in the first playable room; only loads in the build that made it
 CUT_STATE = WORK / "cut.pst"         # the same, in the first cutscene, seconds before the camera cuts
 SLOT = GAME / "saves/openbios/state_800157F0_slot00.pst"
@@ -165,9 +168,11 @@ def key(d, name, wait=8):
 def title_menu(d):
     while d.frame() < 600:
         time.sleep(0.2)
-    for _ in range(7):
+    for _ in range(12):                                 # past the logos, the movie and the title picture
         d.press("start", frames=6)
         d.wait(90)
+        if u32(d, TITLE_TASKS) == 1:                    # one more Start would choose New Game
+            break
     d.wait(60)
 
 
@@ -220,6 +225,12 @@ def gameplay(d):
         d.wait(30)
         if in_game(d):
             return
+    new_game(d)
+    if savestate(d, "save"):
+        shutil.copy2(SLOT, STATE)
+
+
+def new_game(d):
     title_menu(d)
     d.press("cross", frames=6)                          # New Game
     for _ in range(40):                                 # Start does nothing in the opening scenes,
@@ -229,8 +240,6 @@ def gameplay(d):
         if in_game(d) and u32(d, PAUSE_STATE) == 2:
             d.press("start", frames=6)
             d.wait(60)
-            if savestate(d, "save"):
-                shutil.copy2(SLOT, STATE)
             return
     raise TimeoutError("gameplay not reached")
 
@@ -914,7 +923,7 @@ def pacing(folder):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    LOAD = Load() if cmd in ("check", "smooth", "movie", "states", "wide", "vulkan", "fast", "launcher") else None
+    LOAD = Load() if cmd in ("check", "smooth", "movie", "states", "wide", "vulkan", "fast", "launcher", "clone") else None
     if cmd == "build":
         sys.exit(build())
     if cmd == "check":
@@ -924,6 +933,9 @@ if __name__ == "__main__":
     if cmd in ("movie", "states", "wide", "vulkan", "fast"):
         sys.exit(report(one({"movie": opening_movie, "states": state_input, "wide": widescreen, "vulkan": vulkan,
                              "fast": fast_monitor}[cmd])))
+    if cmd == "clone":
+        import test_clone
+        sys.exit(report(test_clone.check(sys.argv[2:] == ["keep"])))
     if cmd in ("launcher", "play-exe"):
         import test_launcher
         if cmd == "launcher":

@@ -28,6 +28,9 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   memory cards to `saves/backup/` (the last ten that differ), hides while the game runs, and comes back with a message
   if the game ends with an error. Its picture is movie frame 2002 of `FC.FC`, decoded from the player's disc at each
   start by `launcher/src/movie_frame.cpp`; nothing is stored.
+- Memory cards: `memcard_dir` counts from the `game.toml` in use. A build from source uses the repository's, so the cards
+  (the owner's too) are in `saves/` of the repository, not in `build/quick/saves`, where only recordings are. The launcher
+  looked in the wrong one until 2026-12-17, so no card was ever copied in such a build before.
 - First run: the script takes a lock in `build/`, checks the folder path, submodules and
   disc (game.toml's hash) before any download, unpacks in `build/unpack.partial` and moves
   the result to `disc/<name size-date>`. Its last status line starts with `ERROR: ` on
@@ -40,8 +43,8 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 |---|---|---|
 | G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. 100 and 144 on a monitor of that rate (`devtest.py fast`, the engine only told so), 73-79 on a completely full graphics card. Scripted input, RTX 4070 SUPER | a person looking at a fast monitor; later chapters |
 | G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; Vulkan stays off the menu, see Next step |
-| G3 Launcher | Partial: `devtest.py launcher` 42/42, with the disc's picture, card copies and the return after an error; clean clone built from a zipped disc, second start 1 s (before these changes; game not started there) | `ct2-7zx.8`: see Next step |
-| G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
+| G3 Launcher | Partial: `devtest.py launcher` 47/47, with the disc's picture, card copies and the return after an error, which names the game's report | `Play.exe` on a second screen with another scale, never seen; one check of the disc's picture failed once in three runs |
+| G4 Playtest-ready | Partial: `docs/PLAYTEST.md` written; a clean clone with no tools but Git downloads the toolchain, builds, opens the launcher, and a controller reaches the first room at 30 steps a second with sound, and saves (`devtest.py clone`) | in that clone: picture, a changed key and button, the save loaded back: Next step 1 |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
 
 ## Decisions by the owner
@@ -65,6 +68,9 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Each line in `results.log` says how busy the processor and the graphics card were. `tools/gpu_load.py <percent>` makes a
   graphics load; `build/devtest/vk/ab.py <percent> <rounds> old,new60,new100` compares the ways under it (`BURN=12` adds processor load).
   Repeat by turns: on a full card one run says nothing (60, 59, 35 and 40 pictures from the same settings).
+- `devtest.py clone keep` (`tools/test_clone.py`) plays the players' build, which has no debug server: an `XInput1_4.dll`
+  of ours beside the game is a real controller to SDL, memory is read from outside, sound goes to a file. `keep` reuses
+  `%TEMP%/ct2-clean-clone` (5 minutes a run instead of 10; it has the commit it was cloned at). Without it the folder goes.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
 - `devtest.py smooth`, `movie`, `states`, `wide`, `vulkan` and `fast` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
   Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
@@ -123,6 +129,11 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   the engine drops the pictures in between, the half-way ones stay, and it was never below the 60 of the old way. Not a bug of ours.
 - The game's title pictures are in packed archives (`FLV1`, `EXS`), not plain TIMs; the movies are the easy source of art.
 - Timing checks while another project compiles: 23 vblanks per second, four false failures. Look at the processor first.
+- Pictures of the game's OpenGL window on the hidden desktop: `PrintWindow` with 1 or 3 and `BitBlt` from its DC give black,
+  `PrintWindow` with 0 gives the frame with black inside, which a "something is lit" check takes for a picture.
+- Keys in play on the hidden desktop: no window there has the focus, and the game reads keys only with it. Single posted
+  keys do reach our menus. Do not fake the focus: the game would then hold the owner's mouse.
+- `0x8006F344` as a 60 Hz clock: it goes up about 64 times a second. Pictures (`0x8006F350`) are exact.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
 - Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
@@ -135,13 +146,18 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 ## Next step
 
-1. `ct2-7zx.8`: written and checked (see How the port works); the real game started from the launcher ends it with 0, by
-   its window and by the debug server's `quit`. Left: new launcher pictures for `docs/screenshots` (`ClockTower2 --shot
-   FILE.bmp`; ask the owner first, the picture shows game art); the name of the log in the error message; per-monitor DPI of
-   `Play.exe` (`WM_DPICHANGED`) is not seen on a second screen. Then close it.
-2. `ct2-aww.7` is closed. The owner's own settings.toml may still say `present_thread = false`: ask them to turn the row on
-   (Performance page) and look at their 100 Hz monitor.
-3. `ct2-0jq`: `docs/PLAYTEST.md`, a clean clone that reaches gameplay. Then `ct2-8b6`: textures.
+1. `ct2-0jq`: finish `devtest.py clone` (10 of 15 on 2026-12-17, see `tools/test_clone.py`). Left: (a) a picture of the game's window;
+   the check fails on purpose until there is a true one (ideas: the runtime's `--capture-out`, or a glReadPixels in our
+   controller DLL); (b) the steps into Buttons and Keys do not arrive there: the pointer height 67 for PC Settings, or the waits
+   after it, are for the development build; (c) the load in the second start failed only because (b) had left Start where it
+   was. Then run it once without `keep`, on the last commit: the card copy needs that. Remove `%TEMP%/ct2-clean-clone`.
+2. `python tools/devtest.py check` was not run since `title_menu` and `gameplay` in `tools/devtest.py` changed (the game did not).
+3. `ct2-8b6`: textures. Known so far: the engine's `psx.enhancement.hd-textures` package works here (90 textures from two rooms,
+   most 60x60, 16 colours, names by content, so they can be collected while playing); the Texture Filter row already has xBR, which
+   hardly shows at 960x720. `build/devtest/tex/dump.py` and `cmp.py` collect and compare; `cmp.py` with a pack has not run yet.
+   Compare in a big window. An AI upscaler must be downloaded: ask the owner for that file first (name, source, size).
+4. Ask the owner: new launcher pictures for `docs/screenshots` (they show game art)? Their own settings.toml may still say
+   `present_thread = false`: turn the row on (Performance page) and look at their 100 Hz monitor. `build/quick` is older.
 
 Vulkan is measured (60 pictures, `devtest.py vulkan`) and stays off the menu: no Shader, no Render Thread, no more than
 60 there, and players' builds do not contain it. `offer_vulkan = true` in game.toml turns it on for a build that has it.
