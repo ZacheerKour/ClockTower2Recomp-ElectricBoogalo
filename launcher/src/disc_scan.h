@@ -49,6 +49,10 @@ struct DiscInfo {
 // (wrong extension, a .bin that belongs to a .cue, too small...).
 bool identify(const fs::path& file, DiscInfo& out);
 
+// Sectors (2048 bytes each) of a file in the disc's first folder, not from inside a zip.
+bool read_disc_file(const DiscInfo& d, const std::string& name, std::uint32_t first, std::uint32_t count,
+                    std::vector<std::uint8_t>& out);
+
 // True for the extensions we look at.
 bool is_candidate_extension(const fs::path& p);
 

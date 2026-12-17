@@ -206,11 +206,8 @@ private:
 
 // ---- ISO 9660 ---------------------------------------------------------------------
 
-// Volume id and the serial from SYSTEM.CNF ("BOOT = cdrom:\SLUS_006.95;1").
-bool read_identity(Sectors& s, std::string& volume, std::string& serial) {
-    std::uint8_t pvd[2048];
-    if (!s.user(16, pvd) || pvd[0] != 1 || std::memcmp(pvd + 1, "CD001", 5) != 0) return false;
-    volume = trim(std::string(reinterpret_cast<char*>(pvd + 40), 32));
+// Where a file of the disc's first folder begins, and its size.
+bool find_file(Sectors& s, const std::uint8_t pvd[2048], const std::string& wanted, std::uint32_t& lba, std::uint32_t& bytes) {
     const std::uint8_t* root = pvd + 156;
     const std::uint32_t extent = le32(root + 2), size = le32(root + 10);
     const std::uint32_t sectors = std::min<std::uint32_t>((size + 2047) / 2048, 16);
@@ -223,31 +220,43 @@ bool read_identity(Sectors& s, std::string& volume, std::string& serial) {
             const std::uint8_t name_len = dir[off + 32];
             if (name_len > len - 33) break;
             const std::string name = upper(std::string(reinterpret_cast<char*>(dir + off + 33), name_len));
-            if (name.rfind("SYSTEM.CNF", 0) == 0) {
-                std::uint8_t cnf[2048];
-                if (!s.user(le32(dir + off + 2), cnf)) return false;
-                const std::size_t n = std::min<std::uint32_t>(le32(dir + off + 10), 2048);
-                std::istringstream text(std::string(reinterpret_cast<char*>(cnf), n));
-                std::string line;
-                while (std::getline(text, line)) {
-                    std::string u = upper(trim(line));
-                    if (u.rfind("BOOT", 0) != 0 || u.rfind("BOOT2", 0) == 0) continue;
-                    const std::size_t eq = u.find('=');
-                    if (eq == std::string::npos) continue;
-                    std::string v = trim(u.substr(eq + 1));
-                    const std::size_t cut = v.find_last_of("\\:/");
-                    if (cut != std::string::npos) v = v.substr(cut + 1);
-                    const std::size_t semi = v.find(';');
-                    if (semi != std::string::npos) v = v.substr(0, semi);
-                    serial = trim(v);
-                    return true;
-                }
-                return true;    // SYSTEM.CNF without BOOT: not a PS1 game disc we know
+            if (name.rfind(wanted, 0) == 0) {
+                lba = le32(dir + off + 2);
+                bytes = le32(dir + off + 10);
+                return true;
             }
             off += len;
         }
     }
-    return true;
+    return false;
+}
+
+bool read_volume(Sectors& s, std::uint8_t pvd[2048]) {
+    return s.user(16, pvd) && pvd[0] == 1 && std::memcmp(pvd + 1, "CD001", 5) == 0;
+}
+
+// Volume id and the serial from SYSTEM.CNF ("BOOT = cdrom:\SLUS_006.95;1").
+void read_identity(Sectors& s, std::string& volume, std::string& serial) {
+    std::uint8_t pvd[2048], cnf[2048];
+    std::uint32_t lba = 0, bytes = 0;
+    if (!read_volume(s, pvd)) return;
+    volume = trim(std::string(reinterpret_cast<char*>(pvd + 40), 32));
+    if (!find_file(s, pvd, "SYSTEM.CNF", lba, bytes) || !s.user(lba, cnf)) return;
+    std::istringstream text(std::string(reinterpret_cast<char*>(cnf), std::min<std::uint32_t>(bytes, 2048)));
+    std::string line;
+    while (std::getline(text, line)) {
+        std::string u = upper(trim(line));
+        if (u.rfind("BOOT", 0) != 0 || u.rfind("BOOT2", 0) == 0) continue;
+        const std::size_t eq = u.find('=');
+        if (eq == std::string::npos) continue;
+        std::string v = trim(u.substr(eq + 1));
+        const std::size_t cut = v.find_last_of("\\:/");
+        if (cut != std::string::npos) v = v.substr(cut + 1);
+        const std::size_t semi = v.find(';');
+        if (semi != std::string::npos) v = v.substr(0, semi);
+        serial = trim(v);
+        return;
+    }
 }
 
 // psxrecomp's disc_toc_fingerprint for discs whose track map we know exactly.
@@ -579,6 +588,47 @@ bool identify(const fs::path& file, DiscInfo& d) {
     // Show other games only when the name suggests Clock Tower.
     if (d.verdict == Verdict::Unreadable && !mentions_clock(path_u8(file))) return false;
     return true;
+}
+
+bool read_disc_file(const DiscInfo& d, const std::string& name, std::uint32_t first, std::uint32_t count,
+                    std::vector<std::uint8_t>& out) {
+    out.clear();
+    try {
+        std::unique_ptr<Sectors> s;
+        fs::path image = d.path;
+        int sector = 2352;
+        if (d.container == Container::Cue) {
+            std::ifstream f(d.path);
+            std::stringstream text;
+            text << f.rdbuf();
+            const std::vector<CueFile> files = parse_cue(text.str());
+            if (files.empty() || files[0].tracks.empty()) return false;
+            image = resolve_beside(d.path.parent_path(), files[0].name);
+            sector = files[0].tracks[0].sector;
+        } else if (d.container == Container::RawImage) {
+            sector = detect_raw_sector_size(d.path, d.bytes);
+        }
+        if (d.container == Container::Zip || image.empty() || !sector) return false;
+        if (d.container == Container::Chd) {
+            auto chd = std::make_unique<ChdSectors>(d.path);
+            if (!chd->ok()) return false;
+            s = std::move(chd);
+        } else {
+            s = std::make_unique<FileSectors>(image, sector);
+        }
+        std::uint8_t pvd[2048];
+        std::uint32_t lba = 0, bytes = 0;
+        if (!read_volume(*s, pvd) || !find_file(*s, pvd, name, lba, bytes)) return false;
+        const std::uint32_t last = bytes / 2048;
+        if (first >= last) return false;
+        count = std::min(count, last - first);
+        out.resize(std::size_t(count) * 2048);
+        for (std::uint32_t i = 0; i < count; ++i)
+            if (!s->user(lba + first + i, out.data() + std::size_t(i) * 2048)) return false;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 void sort_discs(std::vector<DiscInfo>& discs) {

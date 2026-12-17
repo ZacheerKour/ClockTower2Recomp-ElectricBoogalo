@@ -1,7 +1,7 @@
 // Play.exe -- graphical Windows starter for Clock Tower II: The Struggle Within.
-// Own code, MIT licensed. Shows a launcher window, accepts a dragged/browsed
+// Own code, MIT licensed. Shows a setup window, accepts a dragged/browsed
 // disc image or archive, runs tools/quick_start.ps1 without a console window,
-// and starts the game when the disc is ready.
+// and opens the launcher it built (ClockTower2.exe) when the disc is ready.
 // After a change, rebuild the tracked exe: python tools/devtest.py play-exe
 #ifndef UNICODE
 #define UNICODE
@@ -10,6 +10,7 @@
 #define _UNICODE
 #endif
 #define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -24,7 +25,7 @@ constexpr wchar_t kClassName[] = L"ClockTower2PlayUI";
 constexpr UINT_PTR kTimerId = 1;
 constexpr wchar_t kErrorMark[] = L"ERROR: ";    // quick_start.ps1 puts it before its last word
 
-enum class State { NeedDisc, Preparing, Ready, Error };
+enum class State { NeedDisc, Preparing, Error };
 
 struct App {
     HWND hwnd = nullptr;
@@ -50,9 +51,7 @@ struct App {
     bool fontsLoaded = false;
 
     bool hoverBrowse = false;
-    bool hoverPlay = false;
     RECT browseRect{};
-    RECT playRect{};
 
     PROCESS_INFORMATION prep{};
     HANDLE job = nullptr;       // holds the whole build; Windows ends it when this closes
@@ -154,6 +153,7 @@ void DestroyFonts() {
     const std::wstring garamond = g.root + L"\\launcher\\fonts\\EBGaramond.ttf";
     if (FileExists(cinzel)) RemoveFontResourceExW(cinzel.c_str(), FR_PRIVATE, nullptr);
     if (FileExists(garamond)) RemoveFontResourceExW(garamond.c_str(), FR_PRIVATE, nullptr);
+    g.fontsLoaded = false;
 }
 
 bool PrepBusy() { return g.prepRunning && g.state == State::Preparing; }
@@ -280,7 +280,6 @@ void Paint() {
     COLORREF statusColor = RGB(200, 200, 220);
     std::wstring status = g.status;
     if (g.state == State::Preparing) statusColor = RGB(120, 220, 235);
-    else if (g.state == State::Ready) statusColor = RGB(235, 235, 250);
     else if (g.state == State::Error) statusColor = RGB(255, 115, 115);
     DrawTextIn(mem, status, g.fBody, statusColor, statusR,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -298,12 +297,8 @@ void Paint() {
         FillRectColor(mem, fill, RGB(0, 190, 190));
     }
 
-    const int bw = S(185), bh = S(54), gap = S(36);
-    const int left = (w - (bw * 2 + gap)) / 2;
+    const int bw = S(185), bh = S(54), left = (w - bw) / 2;
     g.browseRect = RECT{left, S(304), left + bw, S(304) + bh};
-    g.playRect = RECT{left + bw + gap, S(304), left + bw * 2 + gap, S(304) + bh};
-    const bool canBrowse = !PrepBusy();
-    const bool canPlay = g.state == State::Ready;
 
     auto drawButton = [&](const RECT& r, const std::wstring& label, bool enabled, bool hover) {
         const COLORREF top = !enabled ? RGB(26, 26, 40) : hover ? RGB(92, 92, 178) : RGB(65, 65, 138);
@@ -318,12 +313,11 @@ void Paint() {
         DrawTextIn(mem, label, g.fButton, enabled ? RGB(238, 238, 252) : RGB(105, 105, 130), tr,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
-    drawButton(g.browseRect, L"BROWSE", canBrowse, g.hoverBrowse);
-    drawButton(g.playRect, PrepBusy() ? L"LOADING" : L"PLAY", canPlay, g.hoverPlay);
+    drawButton(g.browseRect, PrepBusy() ? L"LOADING" : L"BROWSE", !PrepBusy(), g.hoverBrowse);
 
     RECT foot{S(48), S(382), w - S(48), S(414)};
     std::wstring footText = g.detail.empty()
-        ? L"First run unpacks the disc and builds once; later runs open straight here."
+        ? L"First run unpacks the disc and builds once; later runs go straight to the launcher."
         : g.detail;
     DrawTextIn(mem, footText, g.fSmall, RGB(120, 120, 145), foot,
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -346,6 +340,22 @@ void ReleasePrep() {
     g.prepRunning = false;
 }
 
+// The launcher has the controller support, the disc list and PLAY. It takes over from here.
+void OpenLauncher() {
+    const std::wstring work = g.root + L"\\build\\quick";
+    std::wstring cmd = Quote(work + L"\\ClockTower2.exe") + L" --no-default-search --disc " + Quote(g.disc);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, work.c_str(), &si, &pi)) {
+        SetState(State::Error, L"Could not open the launcher, build\\quick\\ClockTower2.exe.");
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    DestroyWindow(g.hwnd);
+}
+
 void OnPrepFinished() {
     DWORD code = 1;
     GetExitCodeProcess(g.prep.hProcess, &code);
@@ -357,8 +367,7 @@ void OnPrepFinished() {
             g.disc = resolved;
             RememberDisc(g.disc);
         }
-        g.detail.clear();
-        SetState(State::Ready, L"Ready to play.");
+        OpenLauncher();
     } else {
         const std::wstring logHint = L"See " + g.logFile + L" for details.";
         std::wstring message = ReadUtf8(g.statusFile);
@@ -461,31 +470,6 @@ void StartPreparation() {
     g.prepRunning = true;
     SetTimer(g.hwnd, kTimerId, 120, nullptr);
     InvalidateRect(g.hwnd, nullptr, FALSE);
-}
-
-void LaunchGame() {
-    if (g.state != State::Ready || PrepBusy()) return;
-    const std::wstring game = g.root + L"\\build\\quick\\Clock_Tower_II_-_The_Struggle_Within.exe";
-    if (!FileExists(game)) {
-        SetState(State::Error, L"The game executable is missing; click BROWSE to rebuild.");
-        return;
-    }
-    const std::wstring cmd = Quote(game) + L" --no-launcher --disc " + Quote(g.disc);
-    std::vector<wchar_t> mutableCmd(cmd.begin(), cmd.end());
-    mutableCmd.push_back(0);
-    std::wstring work = g.root + L"\\build\\quick";
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                        work.c_str(), &si, &pi)) {
-        MessageBoxW(g.hwnd, L"Could not start Clock Tower II.", L"Clock Tower II",
-                    MB_OK | MB_ICONERROR);
-        return;
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    DestroyWindow(g.hwnd);
 }
 
 bool IsDiscFile(const std::wstring& p) {
@@ -604,10 +588,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         const POINT p{int(LOWORD(lp)), int(HIWORD(lp))};
         const bool hb = !PrepBusy() && PtInRect(&g.browseRect, p);
-        const bool hp = g.state == State::Ready && PtInRect(&g.playRect, p);
-        if (hb != g.hoverBrowse || hp != g.hoverPlay) {
+        if (hb != g.hoverBrowse) {
             g.hoverBrowse = hb;
-            g.hoverPlay = hp;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd, 0};
@@ -615,8 +597,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (g.hoverBrowse || g.hoverPlay) {
-            g.hoverBrowse = g.hoverPlay = false;
+        if (g.hoverBrowse) {
+            g.hoverBrowse = false;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
@@ -625,8 +607,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             POINT p{};
             GetCursorPos(&p);
             ScreenToClient(hwnd, &p);
-            const bool hand = (!PrepBusy() && PtInRect(&g.browseRect, p)) ||
-                              (g.state == State::Ready && PtInRect(&g.playRect, p));
+            const bool hand = !PrepBusy() && PtInRect(&g.browseRect, p);
             SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
             return TRUE;
         }
@@ -635,13 +616,22 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         const POINT p{int(LOWORD(lp)), int(HIWORD(lp))};
         if (!PrepBusy() && PtInRect(&g.browseRect, p)) ChooseDisc();
-        else if (g.state == State::Ready && PtInRect(&g.playRect, p)) LaunchGame();
         return 0;
     }
     case WM_KEYDOWN:
-        if (wp == VK_RETURN && g.state == State::Ready) LaunchGame();
+        if (wp == VK_RETURN || wp == VK_SPACE) ChooseDisc();
         else if (wp == VK_ESCAPE) PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return 0;
+    case WM_DPICHANGED: {       // moved to a screen of another scale
+        const RECT& to = *reinterpret_cast<const RECT*>(lp);
+        g.dpi = LOWORD(wp);
+        DestroyFonts();
+        MakeFonts();
+        SetWindowPos(hwnd, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    }
     case WM_CLOSE:
         if (PrepBusy()) {
             if (MessageBoxW(hwnd, L"The first-run setup is still running. Close anyway?",
@@ -662,7 +652,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
-    SetProcessDPIAware();
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     g.inst = inst;
     wchar_t module[32768];
     const DWORD n = GetModuleFileNameW(nullptr, module, DWORD(sizeof module / sizeof module[0]));
@@ -696,10 +686,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     g.consoleLog = buildDir + L"\\quick-start-console.log";
     g.rememberFile = buildDir + L"\\play-disc.txt";
 
-    HDC screen = GetDC(nullptr);
-    g.dpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
-    if (screen) ReleaseDC(nullptr, screen);
-    if (g.dpi < 96) g.dpi = 96;
+    g.dpi = int(GetDpiForSystem());     // the main screen, where the window opens
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof wc;
@@ -714,7 +701,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
     RECT r{0, 0, S(720), S(448)};
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    AdjustWindowRectEx(&r, style, FALSE, 0);
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, UINT(g.dpi));
     const int ww = r.right - r.left, wh = r.bottom - r.top;
     const int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     const int x = (sw - ww) / 2, y = (sh - wh) / 2;

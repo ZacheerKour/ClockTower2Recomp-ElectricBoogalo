@@ -26,6 +26,7 @@ get_target_property(_ct2_game psx-runtime OUTPUT_NAME)
 add_executable(ct2-launcher
     "${_ct2_dir}/src/main.cpp"
     "${_ct2_dir}/src/disc_scan.cpp"
+    "${_ct2_dir}/src/movie_frame.cpp"
     "${_ct2_dir}/src/text.cpp"
     "${_ct2_gen}/font_data.h")
 target_include_directories(ct2-launcher PRIVATE "${_ct2_gen}" "${_ct2_dir}/third_party")

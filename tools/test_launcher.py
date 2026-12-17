@@ -202,6 +202,87 @@ def alive(pid):
     return running
 
 
+GAME_STUB = r'''
+#include <windows.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {       /* "plays" for a second, then ends with the code it was given */
+    CloseHandle(CreateFileA("played.txt", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0));
+    Sleep(1000);
+    return atoi(argv[argc - 1]);
+}
+'''
+
+
+def readable(data):
+    """The same image with a file list, which the launcher reads: SYSTEM.CNF, at sector 23."""
+    def entry(lba, size, name):
+        e = bytearray(33 + len(name) + (len(name) + 1) % 2)
+        e[0], e[2:6], e[10:14], e[32], e[33:33 + len(name)] = len(e), lba.to_bytes(4, "little"), size.to_bytes(4, "little"), len(name), name
+        return bytes(e)
+    out = bytearray(data)
+    for lba, user in (16, (b"\x01CD001".ljust(156, b"\0") + entry(18, 2048, b"\0"))), (18, entry(23, 40, b"SYSTEM.CNF;1")):
+        out[lba * 2352 + 24:lba * 2352 + 24 + len(user)] = user
+    return bytes(out)
+
+
+def own_launcher(exe, toolchain, env, expect):
+    """ClockTower2.exe itself: it waits for the game, copies the memory cards and shows the disc's picture."""
+    home = BASE / "launcher"
+    good = write_disc(home / "disc", readable(GOOD))
+    (home / "saves").mkdir(parents=True)
+    shutil.copy(exe, home)
+    (home / "game.c").write_text(GAME_STUB)
+    subprocess.run([str(toolchain / "bin/clang.exe") if toolchain else "clang", "game.c", "-o", "game.exe"], cwd=home, check=True)
+    card, copies = home / "saves/card1.mcd", lambda: sorted((home / "saves/backup").glob("*/card1.mcd"))
+    started = []
+
+    def launcher(*args):
+        (home / "played.txt").unlink(missing_ok=True)
+        started.append(hidden_desktop.Process([home / "ClockTower2.exe", "--no-default-search", *args], home, env))
+        return started[-1]
+
+    def shown():
+        return bool(u32.IsWindowVisible(window("SDL_app") or 0))
+
+    play = ("--disc", good, "--game", home / "game.exe", "--play", "--")
+    try:
+        card.write_bytes(b"one")
+        p = launcher(*play, "0")
+        ran = wait_for((home / "played.txt").exists)
+        expect("the launcher starts the game and hides", ran and wait_for(lambda: not shown(), 0.9) and p.poll() is None)
+        expect("and closes when the game ends well", exits(p) and p.poll() == 0, p.poll())
+        expect("the memory card is copied before the start", [c.read_bytes() for c in copies()] == [b"one"], copies())
+        p = launcher(*play, "3")
+        ran = wait_for((home / "played.txt").exists)
+        back = wait_for(lambda: not shown(), 0.9) and wait_for(shown, 5)
+        expect("after an error in the game the launcher comes back", ran and back and p.poll() is None, (ran, back))
+        expect("an unchanged card is not copied again", len(copies()) == 1, copies())
+        p.kill()
+        for i in range(12):
+            (home / "saves/backup" / ("2001-01-%02d" % i)).mkdir()
+        card.write_bytes(b"two")
+        launcher(*play, "0").wait(20)
+        kept = sorted((home / "saves/backup").iterdir())
+        expect("a changed card is, and ten copies are kept", copies() and copies()[-1].read_bytes() == b"two" and len(kept) == 10, kept)
+
+        def light(disc):
+            """Share of the menu's picture that is clearly blue, which is the mask's light; the text is only thin lines."""
+            launcher("--disc", disc, "--shot", home / "menu.bmp").wait(20)
+            bmp = (home / "menu.bmp").read_bytes()
+            at, deep = int.from_bytes(bmp[10:14], "little"), bmp[28] // 8
+            blue, green, red = (bmp[at + i::deep * 97] for i in range(3))
+            return sum(b > 40 and b > 2 * r and b > 2 * g for b, g, r in zip(blue, green, red)) / len(blue)
+        expect("a disc without the movie gets a plain menu", light(good) < 0.03, light(good))
+        mine = next((ROOT / "disc").rglob("*.cue"), None)
+        if mine:
+            expect("the player's disc gives the menu its picture", light(mine) > 0.06, light(mine))
+        else:
+            print("SKIP the menu's picture: no disc in disc/")
+    finally:
+        for p in started:
+            p.kill()
+
+
 def check(toolchain):
     results = []
 
@@ -351,6 +432,15 @@ def check(toolchain):
         p = play("-Disc", good, "-Rebuild")
         expect("Play.exe -Rebuild builds again", wait_for((REPO / "built-with.txt").exists, 10))
         p.kill()
+        if exe.exists():
+            shutil.copy(exe, REPO / "build/quick/ClockTower2.exe")
+            p = play("-Disc", good)
+            expect("Play.exe opens the launcher when all is ready, and closes", wait_for(lambda: window("SDL_app")) and exits(p), p.poll())
+            opened = wt.DWORD()
+            u32.GetWindowThreadProcessId(wt.HWND(window("SDL_app")), ctypes.byref(opened))
+            if opened.value:
+                subprocess.run(["taskkill", "/f", "/pid", str(opened.value)], capture_output=True)
+            own_launcher(exe, toolchain, env, expect)
         p = play("-Disc", cases[0][1])
         text = wait_for(message_text) or ""
         expect("Play.exe shows the reason for a wrong disc", "SCUS-94163" in text and "exit 1" not in text and "==>" not in text, text)

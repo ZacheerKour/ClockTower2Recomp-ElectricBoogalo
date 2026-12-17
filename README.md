@@ -31,9 +31,9 @@ menu drawn with the game's own menus and fonts.
    - It checks that the disc is the right one before it downloads anything. Archives are unpacked once into
      the ignored `disc\` folder. If the pinned build toolchain is not
      already cached, it downloads it to `%LOCALAPPDATA%\ClockTower2Recomp` (about 200 MB, one time).
-   - It then builds the port once. When **PLAY** lights up, press it.
-   - Later runs skip the build and open straight to the same window with **PLAY** ready. Use
-     `.\Play.exe -Rebuild` to force a rebuild. The window's source is `tools/bootstrap.cpp`; the setup
+   - It then builds the port once and opens the launcher (next section). Press **PLAY** there.
+   - Later runs skip the build and go straight to the launcher. Use
+     `.\Play.exe -Rebuild` to force a rebuild. The setup window's source is `tools/bootstrap.cpp`; the setup
      itself is `tools/quick_start.ps1`, which also runs on its own:
      `powershell -ExecutionPolicy Bypass -File tools\quick_start.ps1 -Disc <file> -NoLaunch`.
 
@@ -59,11 +59,11 @@ retail BIOS image.
 Windows and macOS follow PSXRecomp's
 [getting started guide](psxrecomp/docs/GETTING_STARTED.md).
 
-## Playing: the second launcher
+## Playing: the launcher
 
-On Windows, `Play.exe` above is all you need. The build also makes a separate launcher,
-`build/quick/ClockTower2`, which comes with packaged releases and is the one to use on Linux. It looks
-for your copy of the game and starts it.
+On Windows, `Play.exe` above opens it. It is `build/quick/ClockTower2`, the same one that comes with
+packaged releases, and the one to start on Linux. It shows a picture from your own disc, looks
+for your copy of the game and starts it. If the game stops with an error, it comes back and says so.
 
 * **Where it looks:** the game's `disc` folder, the folder you last played from,
   Downloads, Desktop, Documents, and `Games`, `ROMs`, `PSX` and `Emulation` in
@@ -81,7 +81,9 @@ for your copy of the game and starts it.
   right click goes back) or controller. The prompts at the bottom follow what you
   last used. Alt+Enter or F11 switches fullscreen.
 * It remembers your disc and fullscreen choice in `launcher.ini` next to it.
-  It never reads or writes your game saves.
+* **Memory cards:** before each start it copies both cards, if they changed, to
+  `saves/backup/<date>` and keeps the last ten. To go back, copy the files of one
+  of them over those in `saves` while the game is closed.
 
 In the game, the keyboard, any controller and the mouse all work from the
 start. Move the mouse and the game's own **PlayStation Mouse** support takes
@@ -90,7 +92,8 @@ back. Press a bound key or a controller button and the pad is back. Mouse speed
 and pointer capture are under **PC Settings > Controls** and apply at once.
 Ctrl+F10 takes the mouse away from the game, or gives it back.
 
-From a terminal: `ClockTower2 --list` prints what it finds, `--search <folder>`
+From a terminal: `ClockTower2 --play` starts the game without waiting for **PLAY**,
+`--list` prints what it finds, `--search <folder>`
 adds a folder (`--no-default-search` skips the usual ones), and anything after
 `--` is passed to the game. To skip the launcher, start the game directly with
 `--disc <file>`.

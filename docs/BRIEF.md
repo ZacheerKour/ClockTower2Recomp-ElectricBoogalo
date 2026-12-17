@@ -16,16 +16,18 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - `src/smooth/smooth.c` (hidden package `ct2.smooth`) watches the game draw and shows a
   half-way picture between each two. The Smooth Motion row (Performance page) turns it off;
   On a monitor above 60 Hz it fills in more, and shows everything one vblank (17 ms) later; this needs the
-  Present Thread (off by default, see Next step) and no Shader. The choice is an option of the package in `mods/state.toml`. Its hook sites are in `game.toml` and
+  Present Thread (on by default since 2026-12-17) and no Shader. The choice is an option of the package in `mods/state.toml`. Its hook sites are in `game.toml` and
   `src/smooth/gte_*_sites.inc`; the lists must stay the same. Why and how: `FRAME_RATE_RE.md`.
 - Input: port 1 is a pad seat (keyboard plus any controller). `pcs_input_port_tick`
   plugs in a PS1 Mouse when the mouse moves and the pad again on a key or pad press.
   Title Options and Pause always keep the pad; our hooks drive those from the mouse.
   Everywhere else the window holds the mouse while it has the focus, whichever device
   is in port 1: scenes draw the game's own pointer, so a visible desktop cursor is a bug.
-- There are two launchers. `Play.exe` (`tools/bootstrap.cpp`) runs `quick_start.ps1`
-  and starts the game itself. `ClockTower2.exe` (`launcher/`) is only used by packaged
-  releases or by running the script by hand.
+- `Play.exe` (`tools/bootstrap.cpp`) is the setup window: it runs `quick_start.ps1`, then opens the launcher
+  `build/quick/ClockTower2.exe` (`launcher/`, SDL; also the one in packaged releases) and closes. The launcher copies the
+  memory cards to `saves/backup/` (the last ten that differ), hides while the game runs, and comes back with a message
+  if the game ends with an error. Its picture is movie frame 2002 of `FC.FC`, decoded from the player's disc at each
+  start by `launcher/src/movie_frame.cpp`; nothing is stored.
 - First run: the script takes a lock in `build/`, checks the folder path, submodules and
   disc (game.toml's hash) before any download, unpacks in `build/unpack.partial` and moves
   the result to `disc/<name size-date>`. Its last status line starts with `ERROR: ` on
@@ -36,9 +38,9 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. With Present Thread on, 100 and 144 on a monitor of that rate (`devtest.py fast`, the engine only told so); not under a heavy graphics load. Scripted input, RTX 4070 SUPER | a person looking at a fast monitor; later chapters |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, two chases, also at 16:9 and with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. 100 and 144 on a monitor of that rate (`devtest.py fast`, the engine only told so), 73-79 on a completely full graphics card. Scripted input, RTX 4070 SUPER | a person looking at a fast monitor; later chapters |
 | G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | Aspect Ratio and Shader rows done; Ctrl+F10 confirmed by the owner on 2026-12-17; Vulkan stays off the menu, see Next step |
-| G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
+| G3 Launcher | Partial: `devtest.py launcher` 42/42, with the disc's picture, card copies and the return after an error; clean clone built from a zipped disc, second start 1 s (before these changes; game not started there) | `ct2-7zx.8`: see Next step |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
 | G5 GitHub-ready | Partial: CI, guard, issue templates and `THIRD_PARTY.md` written; guard clean except `Play.exe` | the first CI run (`f0558b3`) passed; texts for the release |
 
@@ -60,6 +62,9 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   disc and a stand-in for the toolkit. Nothing is downloaded.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
+- Each line in `results.log` says how busy the processor and the graphics card were. `tools/gpu_load.py <percent>` makes a
+  graphics load; `build/devtest/vk/ab.py <percent> <rounds> old,new60,new100` compares the ways under it (`BURN=12` adds processor load).
+  Repeat by turns: on a full card one run says nothing (60, 59, 35 and 40 pictures from the same settings).
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
 - `devtest.py smooth`, `movie`, `states`, `wide`, `vulkan` and `fast` run one part of the check each (`wide` needs Pillow). `tools/film.py` (numpy,
   Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
@@ -112,6 +117,11 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
   this PC. Compare with a run on `PSX_HOST_REFRESH_HZ=60 PSX_PRESENT_THREAD=0` before looking for a cause.
 - Drawing a display-rate picture in its own buffer: the engine reads it from the buffer on the screen (empty pictures).
 - Filling in right after the flip without the later vblank: the next picture is not drawn yet and the engine asks only once.
+- Refusing a half-way picture the card has not finished (`output_ready` in `provide`): on a full card it lost up to half of
+  them, more with Present Thread on. OpenGL keeps the order without it; the engine's Vulkan side makes the same check itself.
+- 73-79 pictures at 100 and 144 Hz on a completely full graphics card (`gpu_load.py 110`, and once beside World of Warcraft):
+  the engine drops the pictures in between, the half-way ones stay, and it was never below the 60 of the old way. Not a bug of ours.
+- The game's title pictures are in packed archives (`FLV1`, `EXS`), not plain TIMs; the movies are the easy source of art.
 - Timing checks while another project compiles: 23 vblanks per second, four false failures. Look at the processor first.
 - Stepped mouse moves in tests: the game snaps its pointer on any frame without motion.
 
@@ -125,20 +135,12 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 ## Next step
 
-1. `ct2-aww.7`, open: the code is in, behind Present Thread. Off by default because with another game using up to 77% of the
-   graphics card it fell to 75-81 pictures at 100 and 144 Hz and lost half-way pictures, while the old way kept its 60. At other
-   times (load not measured) it gave 100/120/144 and no odd picture (rooms, a chase, 16:9, Wobble Fix). The full check was
-   53/60 under that load, so run it again with the card free, compare old and new under load (where are pictures lost:
-   `render_thread`, `timed_skipped`), then decide the default: `present_thread = true` in game.toml and
-   `PRESENT_THREAD TOGGLE(1, ...)` in `pcs_settings.cpp`, README and `PERFORMANCE.md`. Probes: `build/devtest/vk/` (`fast.py`, `soak.py`).
-2. `ct2-7zx.8`, the launcher. Read, nothing written yet. Plan: `ClockTower2.exe` (SDL; pad, keyboard, mouse, DPI, title
-   style) is already built into `build/quick`, so `Play.exe` stays the setup window only and opens it when setup succeeds
-   (`OnPrepFinished` -> `--no-default-search --disc <path>`, as the last lines of `quick_start.ps1` do), then closes; its
-   PLAY button and Ready state go. Also Enter = Browse, and per-monitor DPI (`WM_DPICHANGED`). In `launcher/src/main.cpp`:
-   wait for the game hidden and come back with a message when it ends with an error (SDL gives no exit code for a process
-   started with the BACKGROUND property; the engine writes `psx_last_run_report.json` in the game folder), copy the memory
-   cards before each start, a picture from the player's own disc behind the menu (which file on the disc: not looked for).
-   Then `devtest.py play-exe`, `devtest.py launcher`, commit `Play.exe`.
+1. `ct2-7zx.8`: written and checked (see How the port works); the real game started from the launcher ends it with 0, by
+   its window and by the debug server's `quit`. Left: new launcher pictures for `docs/screenshots` (`ClockTower2 --shot
+   FILE.bmp`; ask the owner first, the picture shows game art); the name of the log in the error message; per-monitor DPI of
+   `Play.exe` (`WM_DPICHANGED`) is not seen on a second screen. Then close it.
+2. `ct2-aww.7` is closed. The owner's own settings.toml may still say `present_thread = false`: ask them to turn the row on
+   (Performance page) and look at their 100 Hz monitor.
 3. `ct2-0jq`: `docs/PLAYTEST.md`, a clean clone that reaches gameplay. Then `ct2-8b6`: textures.
 
 Vulkan is measured (60 pictures, `devtest.py vulkan`) and stays off the menu: no Shader, no Render Thread, no more than

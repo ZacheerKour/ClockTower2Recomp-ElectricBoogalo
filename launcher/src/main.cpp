@@ -3,6 +3,7 @@
 // starts the game with it. Drawn in the style of the game's title menu.
 // Our own code, MIT licensed. Contains no game data.
 #include "disc_scan.h"
+#include "movie_frame.h"
 #include "text.h"
 
 #include <SDL3/SDL.h>
@@ -88,6 +89,8 @@ struct Options {
     std::vector<fs::path> search;
     bool default_search = true;
     bool list = false;
+    bool play = false;
+    fs::path shot;
     fs::path disc;
     fs::path game;
     std::vector<std::string> passthrough;
@@ -110,6 +113,8 @@ private:
     void play();
     void launch(const fs::path& disc);
     void start_unpack();
+    void back_up_cards();
+    void watch_game();
 
     // ---- input
     void handle(const SDL_Event& e);
@@ -121,6 +126,7 @@ private:
     // ---- drawing
     void layout();
     void draw();
+    void load_art();
     void draw_background(double t);
     void draw_logo();
     void draw_main();
@@ -147,6 +153,10 @@ private:
     Options opt_;
     SDL_Window* win_ = nullptr;
     SDL_Renderer* ren_ = nullptr;
+    SDL_Texture* art_ = nullptr;                  // from the chosen disc
+    fs::path art_from_;
+    float art_light_ = 0;
+    SDL_Process* game_ = nullptr;                 // running; our window is hidden meanwhile
     Font serif_, book_;
     fs::path exe_dir_, ini_;
     Settings set_;
@@ -360,19 +370,71 @@ void App::launch(const fs::path& disc) {
         argv.push_back(nullptr);
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
-        SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+        // Not "background": SDL then never tells how the game ended.
+        for (const char* io : {SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER,
+                               SDL_PROP_PROCESS_CREATE_STDERR_NUMBER})
+            SDL_SetNumberProperty(props, io, SDL_PROCESS_STDIO_NULL);
         const std::string wd = exe_dir_.u8string();
         SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, wd.c_str());
-        SDL_Process* p = SDL_CreateProcessWithProperties(props);
+        back_up_cards();
+        game_ = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
-        if (!p) {
+        if (!game_) {
             fade_to_ = 0.0;
             say(std::string("Could not start the game: ") + SDL_GetError());
             return;
         }
-        SDL_DestroyProcess(p);    // the game runs on its own
-        quit_ = true;
+        if (pad_) SDL_CloseGamepad(pad_);         // the controller is the game's now
+        pad_ = nullptr;
+        pad_dir_ = 0;
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        SDL_HideWindow(win_);
     };
+}
+
+// The game's two memory cards, as they were before this start: saves/backup/<date>/, the last ten that differ.
+void App::back_up_cards() {
+    const fs::path saves = exe_dir_ / "saves", all = saves / "backup";      // memcard_dir in game.toml
+    const auto bytes = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const std::string cards[] = {bytes(saves / "card1.mcd"), bytes(saves / "card2.mcd")};
+    if (cards[0].empty() && cards[1].empty()) return;
+    std::error_code ec;
+    std::vector<fs::path> old;
+    for (fs::directory_iterator it(all, ec), end; !ec && it != end; it.increment(ec)) old.push_back(it->path());
+    std::sort(old.begin(), old.end());
+    if (!old.empty() && bytes(old.back() / "card1.mcd") == cards[0] && bytes(old.back() / "card2.mcd") == cards[1]) return;
+    SDL_Time now = 0;
+    SDL_DateTime t{};
+    SDL_GetCurrentTime(&now);
+    SDL_TimeToDateTime(now, &t, true);
+    char name[32];
+    std::snprintf(name, sizeof name, "%04d-%02d-%02d %02d.%02d.%02d", t.year, t.month, t.day, t.hour, t.minute, t.second);
+    fs::create_directories(all / name, ec);
+    for (int i = 0; i < 2; ++i) {
+        const fs::path to = all / name / (i ? "card2.mcd" : "card1.mcd");
+        std::ofstream f(to, std::ios::binary);
+        if (!cards[i].empty() && !f.write(cards[i].data(), std::streamsize(cards[i].size())).flush()) return;   // keep the older ones
+    }
+    for (std::size_t i = 0; i + 9 < old.size(); ++i) fs::remove_all(old[i], ec);
+}
+
+// When the game ends well, so do we. Otherwise come back and say so.
+void App::watch_game() {
+    int code = 0;
+    if (!SDL_WaitProcess(game_, false, &code)) return;
+    SDL_DestroyProcess(game_);
+    game_ = nullptr;
+    if (code == 0) { quit_ = true; return; }
+    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+    SDL_ShowWindow(win_);
+    SDL_RaiseWindow(win_);
+    fade_to_ = 0.0;
+    char text[96];
+    std::snprintf(text, sizeof text, "The game stopped with an error (0x%08X)", unsigned(code));
+    say(text, 3600.0);
 }
 
 // ---------------------------------------------------------------- input
@@ -660,13 +722,35 @@ void App::layout() {
     oy_ = (out_h_ - kH * s_) * 0.5f;
 }
 
-// Black, a slow red glow, and a clock that keeps the real time.
+// The mask from the opening movie (FC.FC, 133 seconds in), read from the player's own disc each time.
+void App::load_art() {
+    const DiscInfo* d = chosen();
+    if (!d || d->path == art_from_) return;
+    art_from_ = d->path;
+    if (art_) SDL_DestroyTexture(art_);
+    art_ = nullptr;
+    art_light_ = 0;
+    std::vector<std::uint8_t> sectors;
+    Picture p;
+    if (!playable(*d) || !read_disc_file(*d, "FC.FC", 9990, 60, sectors) || !movie_frame(sectors, 2002, p)) return;
+    art_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STATIC, p.w, p.h);
+    if (art_) SDL_UpdateTexture(art_, nullptr, p.rgb.data(), p.w * 3);
+}
+
+// Black, a slow red glow or the picture from the disc, and a clock that keeps the real time.
 void App::draw_background(double t) {
     SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
     SDL_RenderClear(ren_);
+    load_art();
     const float cx = 320, cy = 250;
     const float pulse = 0.75f + 0.25f * float(std::sin(t * 0.7));
-    {
+    if (art_) {
+        art_light_ = opt_.shot.empty() ? std::min(1.f, art_light_ + 0.02f) : 1.f;
+        const float light = art_light_ * (0.35f + 0.1f * pulse);
+        SDL_SetTextureColorModFloat(art_, light, light, light);
+        const SDL_FRect to{X(120), Y(0), P(kH / 0.6f), P(kH)};   // the face right of the menu
+        SDL_RenderTexture(ren_, art_, nullptr, &to);
+    } else {
         const int n = 64;
         std::vector<SDL_Vertex> v;
         std::vector<int> idx;
@@ -949,6 +1033,12 @@ void App::draw() {
     case Screen::Unpack: draw_unpack(); break;
     }
     draw_prompts();
+    if (!opt_.shot.empty() && !scan_.running()) {
+        SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr);
+        if (s) SDL_SaveBMP(s, opt_.shot.u8string().c_str());
+        SDL_DestroySurface(s);
+        quit_ = true;
+    }
     if (fade_ > 0.001) {
         SDL_SetRenderDrawColorFloat(ren_, 0, 0, 0, float(fade_));
         const SDL_FRect all{0, 0, float(out_w_), float(out_h_)};
@@ -1009,11 +1099,17 @@ int App::run() {
     while (!quit_) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) handle(e);
+        if (game_) {
+            watch_game();
+            SDL_Delay(100);
+            continue;
+        }
         const double now = SDL_GetTicks() / 1000.0;
         const double dt = std::min(0.1, now - last);
         last = now;
         pad_repeat(now);
         if (++frame % 10 == 0 || !scan_.running()) refresh_discs();
+        if (opt_.play && !scan_.running()) { opt_.play = false; play(); }
         {
             std::vector<fs::path> files;
             bool failed = false;
@@ -1066,6 +1162,7 @@ int App::run() {
     if (unpack_thread_.joinable()) unpack_thread_.join();
     scan_.stop();
     if (pad_) SDL_CloseGamepad(pad_);
+    if (art_) SDL_DestroyTexture(art_);
     serif_.drop_atlases();
     book_.drop_atlases();
     SDL_DestroyRenderer(ren_);
@@ -1088,6 +1185,8 @@ int main(int argc, char** argv) {
         else if (a == "--search" && i + 1 < argc) o.search.push_back(ct2::fs::u8path(argv[++i]));
         else if (a == "--no-default-search") o.default_search = false;
         else if (a == "--list") o.list = true;
+        else if (a == "--play") o.play = true;
+        else if (a == "--shot" && i + 1 < argc) o.shot = ct2::fs::u8path(argv[++i]);
         else if (a == "--game" && i + 1 < argc) o.game = ct2::fs::u8path(argv[++i]);
         else if (a == "--help" || a == "-h") {
             std::printf("Clock Tower II PC launcher\n"
@@ -1095,6 +1194,8 @@ int main(int argc, char** argv) {
                         "  --search DIR          also look in DIR (repeatable)\n"
                         "  --no-default-search   only look where --search says\n"
                         "  --list                print the discs found and exit\n"
+                        "  --play                start the game at once, when a playable disc is found\n"
+                        "  --shot FILE.bmp       save a picture of the menu and exit\n"
                         "  --game PATH           the game executable to start\n"
                         "  -- ARGS...            passed on to the game\n");
             return 0;

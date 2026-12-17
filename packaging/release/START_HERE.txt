@@ -14,4 +14,5 @@ folder; your archive is left unchanged.
 PC Settings are in the game's own Options and Pause menus (Display, Graphics,
 Performance, Audio, Controls, Buttons and Keys, System). Your PC settings,
 keybinds and memory cards are stored next to the game executable. Keep them
-when updating the application.
+when updating the application. Before each start the launcher copies memory cards
+that changed to saves/backup and keeps the last ten copies.
