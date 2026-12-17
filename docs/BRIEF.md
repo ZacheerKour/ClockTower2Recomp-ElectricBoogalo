@@ -35,7 +35,7 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 
 | Goal | Status | Next gap |
 |---|---|---|
-| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms; cuts, jumps, lines and Wobble Fix handled (`devtest.py check` 30/30). Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases, movies, later chapters |
+| G1 60 fps | Partial: 60 different pictures per second, game still 30 steps at 1:1, in the opening cutscenes, pause and three rooms, also with Wobble Fix while walking (`film.py explore`, no odd picture); the pointer too; the opening movie keeps its own even 30. `devtest.py check` 35/35, then `smooth` 10/10 with the pointer. Scripted input, RTX 4070 SUPER | `ct2-aww.3`: chases and later chapters |
 | G2 Settings menu | Partial: part of `devtest.py check`, with Alt+Enter in a shown window | `ct2-33k.9` widescreen (owner said yes), Vulkan row |
 | G3 Launcher | Partial: `devtest.py launcher` 33/33; clean clone built from a zipped disc, second start 1 s (game not started there) | `ct2-7zx.8`: game art, DPI, pad and keyboard |
 | G4 Playtest-ready | Partial | `docs/PLAYTEST.md` (the bug template links to it), clean clone, saves, sound |
@@ -59,11 +59,12 @@ handoff; keep it under two pages. Open work is in beads (`bd ready`), not here.
 - Both run real windows on a Windows desktop of their own (`tools/hidden_desktop.py`), so
   the owner sees nothing. `devtest.start(shown=True)` gives such a game to drive.
 - `pacing <session folder>` reads a recorded play session. Count pictures, not ticks.
-- `python tools/devtest.py smooth` checks only the 60 fps part. `build/devtest/options.py` compares
-  the half-way picture with the game's own for 16 render options; `explore.py <seconds> <seed>` clicks
-  about, films, and flags any picture unlike both its neighbours (Start does nothing while the mouse is
-  plugged in). Both belong in `tools/` (`ct2-aww.3`). `present_seq` holds at most 32
-  pictures and leaves out ones that did not change, so count new pictures per second by time.
+- `devtest.py smooth`, `movie` and `states` run one part of the check each. `tools/film.py` (numpy,
+  Pillow) does the long runs: `explore <seconds> <seed> [option] [state]` clicks about, films and flags
+  any picture unlike both its neighbours; `options` compares render options in a still room. Output:
+  `build/devtest/film/`. `PSX_DEBUG_PORT=4371` (or another) runs a second game beside the first.
+- `present_seq` (`shown()`) holds at most 32 pictures, leaves out ones that did not change, and sees
+  no movies. For movies start the game with `PSX_DISPLAY_RING=1` and read `display_ring_get` by frame.
 - Gameplay is point and click: the pad moves the pointer, Cross sends Alyssa there
   (`devtest.walk(d, 110, 130)` crosses the hall with a panning camera).
 - `python tools/devtest.py gameplay` starts a hidden game in the first playable room: 2.5
@@ -109,19 +110,32 @@ a message. If the message does not appear, the key is not reaching the window.
 
 - Finding cuts by one object's movement on the screen: near the camera it passes 60 pixels in every
   picture. Use the median of all vertices, and movement in the room for one object.
+- Timing a movie by polling screenshots or `video_info`: it misses flips and looks uneven.
+- Dithering off: the half-way picture differs by 1 of 255 in one small patch. Not visible, left as it is.
 - Filming with `mode 2`: half-way pictures are not shown in it, so a flicker check passes whatever happens.
 
 ## Next step
 
-`ct2-aww.3` (claimed): its notes list what is done and the four things left. In order:
-
-1. Movies and chases. Movies: film the opening movie with `shown()`. Chases: `explore.py` with longer
-   runs or a later save state (it keeps one every 20 clips). Film Wobble Fix while walking too.
-2. Move `explore.py` and `options.py` into `tools/`. Then the two small mismatches (accurate blending
-   off, dithering off), if they can be seen at all.
-3. `ct2-aww.5` (pointer), then `ct2-33k.9` (widescreen). Read `psxrecomp/docs/WIDESCREEN.md`: the
-   settings are inert, a title's plugin must call `psx_mod_set_fixed_display_aspect()`, and the
-   game's own screen-edge culls need sites in `game.toml`. `smooth.c` then has to draw the wide view.
+1. `ct2-aww.3` (claimed): only chases and later chapters are left. A helper was looking for a way to
+   jump to later scenes; its report, script and save states are in `build/devtest/warp/` (`REPORT.md`).
+   Check what it says by running it, then `film.py explore 240 <seed> default <state.pst>` on each scene.
+2. `ct2-33k.9` (claimed), widescreen. Nothing is written yet; what the engine offers:
+   - Two ways. Native-wide (`ws_mode` 2, `[widescreen] native_wide`, default on) draws the picture on
+     a wider surface. The older way squashes X in the GTE and stretches the result: fewer pixels
+     across and more wobble, so prefer native-wide.
+   - A plugin asks for it with `psx_mod_set_fixed_display_aspect(w, h)` (1 to 99, from 4:3 up) or
+     `psx_mod_set_adaptive_display_aspect(0, 0)` (follows the window). The engine must know which
+     frames are gameplay: `[widescreen] gte_game_mode = true` or `psx_mod_set_world_scene_predicate`.
+     Movies and menus stay 4:3. Debug: `gpu_state` (`ws`), `ws_aspect 16 9`, `ws_nw`.
+   - The game draws 512x240, so 16:9 is 682 columns, 21:9 about 910, 32:9 1365. Several engine helpers
+     only work up to 384 columns (`ws_disp_w() <= 384` in `gpu.c`).
+   - `smooth.c`: its private target is 1024 columns, so 32:9 does not fit. Idea, not tried: draw X
+     scaled by 1024/width there and return that crop from `provide()`. Whether the presenter stretches
+     a crop is in `psxrecomp/runtime/src/presentation_gpu.inc` from line 425. It also has to widen the
+     clip areas and full-width fades the way `gpu.c` does.
+   - Then: what the game itself leaves out beyond 512 columns (`[widescreen.cull]`), the Pause Menu,
+     text windows and pointer, the Aspect row in both menus.
+3. Pointer inside the Pause Menu: not looked at whether it moves 60 times per second.
 4. `ct2-aww.4` (Vulkan), `ct2-7zx.8`, `ct2-0jq` (playtest guide, clean clone), `ct2-8b6`, and the
    bead on shaders and monitor types.
 
