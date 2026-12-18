@@ -33,6 +33,7 @@ from test_launcher import NAME, ROOT, wait_for
 BASE = Path(tempfile.gettempdir()) / "ct2-clean-clone"
 CLONE, HOME, SOUND, PICTURE = BASE / "ClockTower2", BASE / "home", BASE / "sound.raw", devtest.SHOTS / "clone-%s.png"
 QUICK = CLONE / "build/quick"
+PAGE_WINDOW = 0x800B7218    # the window PC Settings is drawn in, 0 while it is closed
 CLOCK = 0x8006F344          # goes up about 64 times a second: good for waiting, not for measuring
 BUTTONS = {"up": 1, "down": 2, "left": 4, "right": 8, "start": 0x10, "l1": 0x100, "cross": 0x1000, "circle": 0x2000}
 
@@ -139,7 +140,9 @@ class Player:
         program = program_start(cue)
         self.ram = wait_for(lambda: self.find(*program), 60)
         if not self.ram:
-            raise TimeoutError("the game's memory was not found")
+            code = wt.DWORD()                       # 259: it still runs
+            k32.GetExitCodeProcess(self.process, ctypes.byref(code))
+            raise TimeoutError("the game's memory was not found, exit code %d, windows %s" % (code.value, list(windows())))
 
     @property
     def window(self):
@@ -340,6 +343,18 @@ def check(keep=False):
         expect("Save Game writes to the memory card", b"BASLUS-00695" in (CLONE / "saves/card1.mcd").read_bytes())
 
         d.steer(67)                                 # PC Settings
+        opened = twice = 0
+        for i in range(30):                         # one press must not choose the first page as well
+            d.press("cross")
+            d.wait(20 + i % 4)
+            opened += word(d, PAGE_WINDOW) != 0
+            d.press("circle")
+            d.wait(20)
+            if word(d, PAGE_WINDOW):
+                twice += 1
+                d.press("circle")
+                d.wait(20)
+        expect("one press opens PC Settings and nothing in it, 30 times", (opened, twice) == (30, 0), (opened, twice))
         d.press("cross")
         d.wait(30)
         d.shot("settings")
@@ -370,7 +385,7 @@ def check(keep=False):
         code = d.close()
         expect("closing the window ends the game well, and the launcher with it", code == 0 and wait_for(lambda: not windows(), 10), code)
         seconds, heard = loudness()
-        expect("there was sound", seconds > 60 and heard > 0.3, (seconds, heard))
+        expect("there was sound", seconds * heard > 40, (seconds, heard))      # the menus are silent
         print("     %.0f s of sound, %.0f%% of it not silent" % (seconds, heard * 100))
 
         BUTTONS["start"], BUTTONS["l1"] = BUTTONS["l1"], BUTTONS["start"]       # the change is kept, so Start is on LB now

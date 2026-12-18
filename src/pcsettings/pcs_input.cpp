@@ -42,6 +42,7 @@ bool g_attached = false;
 bool g_sink_direct = false;
 
 bool g_open = false;
+Uint64 g_opened_at = 0;       /* SDL_GetTicksNS */
 bool g_guard = false;           /* closed, waiting for every press to be released */
 int g_device = PCS_DEV_KEYBOARD;
 int g_pad_style = PCS_PAD_XBOX;
@@ -296,6 +297,9 @@ void sync_cursor() {
     }
 }
 
+/* The game reads the buttons before their events are handed out, so the press that opened the page still comes as one. */
+bool before_opening(const SDL_Event* ev) { return ev->common.timestamp && ev->common.timestamp < g_opened_at; }
+
 /* Returns 1 when the event is consumed. */
 int handle_event(const SDL_Event* ev) {
     sync_cursor();
@@ -318,6 +322,7 @@ int handle_event(const SDL_Event* ev) {
             return 1;
         }
         if (!g_open) return g_guard;
+        if (before_opening(ev)) return 1;
         const int a = key_action(sc);
         if (a != PCS_IN_NONE) {
             push(a);
@@ -345,6 +350,7 @@ int handle_event(const SDL_Event* ev) {
             return 1;
         }
         if (!g_open) return 0;
+        if (before_opening(ev)) return 1;
         const int a = pad_action(ev->gbutton.button);
         if (a != PCS_IN_NONE) {
             push(a);
@@ -411,6 +417,7 @@ int handle_event(const SDL_Event* ev) {
             return 1;
         }
         if (g_open) {
+            if (before_opening(ev)) return 1;
             if (b == SDL_BUTTON_LEFT) push(PCS_IN_CLICK);
             else if (b == SDL_BUTTON_RIGHT) push(PCS_IN_RCLICK);
             return 1;
@@ -498,6 +505,7 @@ void pcs_input_set_open(int open) {
         g_q_head = g_q_tail = 0;
         g_repeat_dir = PCS_IN_NONE;
         g_guard = false;
+        g_opened_at = SDL_GetTicksNS();
     }
     if (!open && g_open) g_guard = true;
     g_open = open != 0;
